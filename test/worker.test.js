@@ -118,7 +118,7 @@ describe('traitement quotidien', () => {
     const cancelled = await runPipeline(e, { mode: 'webhook', now: new Date('2026-12-03T15:00:00Z') });
     expect(cancelled.cancelled).toEqual(['2026-12-07']);
     expect(mails()[0].subject.startsWith('ANNULATION')).toBe(true);
-    expect(e.STATE.data.size).toBe(0);
+    expect([...e.STATE.data.keys()].filter((k) => k.startsWith('pickup:'))).toEqual([]);
   });
 
   it('alerte si le nombre de voyageurs est inconnu', async () => {
@@ -141,6 +141,12 @@ describe('traitement quotidien', () => {
 });
 
 describe('HTTP', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(THURSDAY_9H);
+  });
+  afterEach(() => vi.useRealTimers());
+
   const call = (e, method, path) => worker.fetch(new Request(`https://w.dev${path}`, { method }), e);
 
   it('protège les routes par jeton', async () => {
@@ -163,6 +169,30 @@ describe('HTTP', () => {
     await runScheduled(e, THURSDAY_9H);
     const res = await call(e, 'POST', '/forget?token=admin&all=1');
     expect((await res.json()).forgotten).toEqual(['2026-12-07']);
-    expect(e.STATE.data.size).toBe(0);
+    expect([...e.STATE.data.keys()].filter((k) => k.startsWith('pickup:'))).toEqual([]);
+  });
+
+  it('affiche la page d’état', async () => {
+    const e = env();
+    expect((await call(e, 'GET', '/dashboard')).status).toBe(401);
+
+    let res = await call(e, 'GET', '/dashboard?token=admin');
+    let html = await res.text();
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(html).toContain('Le Worker n’a pas encore tourné');
+    expect(html).toContain('Ramassage du lundi 7 décembre');
+    expect(html).toContain('À annoncer au prochain passage');
+    expect(html).toContain('Annonce prévue le jeudi 10 décembre');
+    expect(html).toContain('Contenu du mail');
+    expect(html).toContain('linge des départs du vendredi 4 décembre et dimanche 6 décembre');
+    expect(html).toContain('Stock de linge');
+    expect(html).toContain('Aucun envoi pour l’instant');
+
+    await call(e, 'POST', '/run?token=admin');
+    html = await (await call(e, 'GET', '/dashboard?token=admin')).text();
+    expect(html).toContain('Dernier passage OK');
+    expect(html).toContain('Gîte Test – linge : ramassage du lundi 7 décembre');
+    expect(html).toContain('annonce</span>');
+    expect(html).not.toContain('<script');
   });
 });

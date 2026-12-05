@@ -17,12 +17,16 @@ import {
   renderPickupCancellation,
   renderPickups,
 } from './planning.js';
+import { renderDashboard } from './dashboard.js';
 
 const LODGIFY = 'https://api.lodgify.com';
 const PAGE_SIZE = 50;
 const MAX_PAGES = 10;
 const KEY_PREFIX = 'pickup:';
 const RETENTION_DAYS = 30;
+const LOG_PREFIX = 'log:';
+const LOG_TTL = 90 * 86400;
+const LAST_RUN_KEY = 'meta:lastRun';
 
 // --- Configuration ---------------------------------------------------------------
 
@@ -112,8 +116,25 @@ async function brevo(env, path, body) {
   if (!res.ok) throw new Error(`Brevo ${path} : HTTP ${res.status} ${await res.text()}`);
 }
 
-async function sendMail(env, cfg, to, msg, { cc = [] } = {}) {
+async function logSent(env, kind, to, msg) {
+  const at = new Date().toISOString();
+  await env.STATE.put(
+    `${LOG_PREFIX}${at}:${Math.random().toString(36).slice(2, 8)}`,
+    JSON.stringify({ at, kind, to, subject: msg.subject, text: msg.text }),
+    { expirationTtl: LOG_TTL },
+  );
+}
+
+async function loadLog(env, limit = 20) {
+  const page = await env.STATE.list({ prefix: LOG_PREFIX });
+  const names = page.keys.map((k) => k.name).sort().reverse().slice(0, limit);
+  const entries = await Promise.all(names.map((n) => env.STATE.get(n, 'json')));
+  return entries.filter(Boolean);
+}
+
+async function sendMail(env, cfg, to, msg, { cc = [], kind = 'message' } = {}) {
   if (!to.length) return;
+  await logSent(env, kind, [...to, ...cc], msg).catch((err) => console.error('journal', err));
   await brevo(env, '/smtp/email', {
     sender: { email: cfg.mailFrom, name: cfg.mailFromName },
     to: to.map((email) => ({ email })),
@@ -135,8 +156,8 @@ async function sendSms(env, cfg, content) {
   });
 }
 
-async function notifyLaundry(env, cfg, msg) {
-  await sendMail(env, cfg, cfg.mailTo, msg, { cc: cfg.mailCc });
+async function notifyLaundry(env, cfg, msg, kind) {
+  await sendMail(env, cfg, cfg.mailTo, msg, { cc: cfg.mailCc, kind });
   await sendSms(env, cfg, msg.sms);
 }
 
@@ -181,7 +202,7 @@ async function remember(env, pickup, nowIso, previous) {
  *   - dryRun : calcule sans rien envoyer ni enregistrer
  *   - now : Date (tests)
  */
-export async function runPipeline(env, { mode = 'cron', dryRun = false, now = new Date() } = {}) {
+export async function computePlan(env, now = new Date()) {
   const cfg = config(env);
   const today = todayIn(cfg.tz, now);
   const hour = hourIn(cfg.tz, now);
@@ -189,7 +210,7 @@ export async function runPipeline(env, { mode = 'cron', dryRun = false, now = ne
   if (cfg.propertyId) bookings = bookings.filter((b) => b.propertyId === cfg.propertyId);
   const registry = await loadRegistry(env);
   const announced = [...registry.values()];
-  const { pickups, shortages } = planPickups(bookings, {
+  const { pickups, shortages, stockNow } = planPickups(bookings, {
     rules: cfg.rules,
     plan: cfg.plan,
     today,
@@ -197,6 +218,11 @@ export async function runPipeline(env, { mode = 'cron', dryRun = false, now = ne
     includeTentative: cfg.includeTentative,
   });
   const msgOpts = { greeting: cfg.greeting, signature: cfg.signature, propertyLabel: cfg.propertyLabel };
+  return { cfg, today, hour, now, pickups, shortages, stockNow, registry, msgOpts };
+}
+
+export async function runPipeline(env, { mode = 'cron', dryRun = false, now = new Date() } = {}) {
+  const { cfg, today, hour, pickups, shortages, registry, msgOpts } = await computePlan(env, now);
 
   // 1. Ramassages déjà annoncés : correctif, annulation ou mise à jour silencieuse
   const corrections = [];
@@ -242,16 +268,16 @@ export async function runPipeline(env, { mode = 'cron', dryRun = false, now = ne
 
   const nowIso = now.toISOString();
   if (pending.length) {
-    await notifyLaundry(env, cfg, report.message);
+    await notifyLaundry(env, cfg, report.message, 'annonce');
     for (const p of pending) await remember(env, p, nowIso);
   }
   if (corrections.length) {
-    await notifyLaundry(env, cfg, renderPickups(corrections, { ...msgOpts, correction: true }));
+    await notifyLaundry(env, cfg, renderPickups(corrections, { ...msgOpts, correction: true }), 'correctif');
     for (const p of corrections) await remember(env, p, nowIso, registry.get(p.date));
   }
   for (const p of silent) await remember(env, p, nowIso, registry.get(p.date));
   if (cancellations.length) {
-    await notifyLaundry(env, cfg, renderPickupCancellation(cancellations, msgOpts));
+    await notifyLaundry(env, cfg, renderPickupCancellation(cancellations, msgOpts), 'annulation');
     for (const d of cancellations) await env.STATE.delete(KEY_PREFIX + d);
   }
 
@@ -261,7 +287,7 @@ export async function runPipeline(env, { mode = 'cron', dryRun = false, now = ne
       subject: `⚠️ Blanchisserie : point à vérifier (${formatDay(today)})`,
       text: `À vérifier :\n- ${alerts.join('\n- ')}`,
       html: `<p>À vérifier :</p><ul>${alerts.map((w) => `<li>${w}</li>`).join('')}</ul>`,
-    });
+    }, { kind: 'alerte' });
   }
   return report;
 }
@@ -277,13 +303,30 @@ async function ping(env, suffix = '', body = '') {
   }
 }
 
+function summarize(report) {
+  return `ramassages annoncés ${report.announced.length}, correctifs ${report.corrected.length}, annulations ${report.cancelled.length}`;
+}
+
+/** Exécute le traitement et mémorise le résultat du passage (page d'état). */
+async function tracked(env, mode, now) {
+  try {
+    const report = await runPipeline(env, { mode, now });
+    await env.STATE.put(LAST_RUN_KEY, JSON.stringify({ at: now.toISOString(), mode, ok: true, summary: summarize(report) }));
+    return report;
+  } catch (err) {
+    await env.STATE.put(LAST_RUN_KEY, JSON.stringify({ at: now.toISOString(), mode, ok: false, error: String(err?.message || err) }))
+      .catch(() => {});
+    throw err;
+  }
+}
+
 async function scheduled(env, now = new Date()) {
   const cfg = config(env);
   if (hourIn(cfg.tz, now) !== cfg.runHour) return null; // l'autre cron (heure d'été / d'hiver)
   await ping(env, '/start');
   try {
-    const report = await runPipeline(env, { mode: 'cron', now });
-    await ping(env, '', `ramassages annoncés ${report.announced.length}, correctifs ${report.corrected.length}, annulations ${report.cancelled.length}`);
+    const report = await tracked(env, 'cron', now);
+    await ping(env, '', summarize(report));
     return report;
   } catch (err) {
     await ping(env, '/fail', String(err?.stack || err));
@@ -312,6 +355,24 @@ async function handleFetch(request, env) {
       case 'GET /health':
         return new Response('ok');
 
+      // Page d'état lisible (navigateur)
+      case 'GET /dashboard': {
+        if (!authorized(url, env.ADMIN_TOKEN)) return new Response('Jeton manquant ou invalide', { status: 401 });
+        const [plan, lastRun, log] = await Promise.all([
+          computePlan(env, new Date()),
+          env.STATE.get(LAST_RUN_KEY, 'json'),
+          loadLog(env),
+        ]);
+        return new Response(renderDashboard({ ...plan, lastRun, log }), {
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+            'x-robots-tag': 'noindex',
+          },
+        });
+      }
+
       // Aperçu sans envoi : ce qui partirait maintenant
       case 'GET /preview':
         if (!authorized(url, env.ADMIN_TOKEN)) return json({ error: 'token' }, 401);
@@ -320,7 +381,7 @@ async function handleFetch(request, env) {
       // Exécution manuelle (envoie réellement)
       case 'POST /run':
         if (!authorized(url, env.ADMIN_TOKEN)) return json({ error: 'token' }, 401);
-        return json(await runPipeline(env, { mode: 'manual' }));
+        return json(await tracked(env, 'manual', new Date()));
 
       // Oublie un ramassage annoncé (après un test) : ?date=AAAA-MM-JJ ou ?all=1
       case 'POST /forget': {
@@ -335,7 +396,7 @@ async function handleFetch(request, env) {
       // Webhook Lodgify : le contenu importe peu, on relit l'API
       case 'POST /webhook':
         if (!authorized(url, env.WEBHOOK_TOKEN)) return json({ error: 'token' }, 401);
-        return json(await runPipeline(env, { mode: 'webhook' }));
+        return json(await tracked(env, 'webhook', new Date()));
 
       default:
         return json({ error: 'not found' }, 404);

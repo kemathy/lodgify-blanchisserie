@@ -252,7 +252,8 @@ export function returnDeadlines(pickups, staysList, past, today, rules, plan) {
     const neg = KEYS.filter((k) => clean[k] < 0);
     if (neg.length) shortages.push(`stock insuffisant le ${formatDay(e.date)} : ${neg.map((k) => ITEMS.find(([x]) => x === k)[1]).join(', ')}`);
   }
-  return { pickups, shortages: [...new Set(shortages)] };
+  const stockNow = { total: { ...stock }, out, clean: plus(stock, out, -1), reserve };
+  return { pickups, shortages: [...new Set(shortages)], stockNow };
 }
 
 // --- Plan complet --------------------------------------------------------------------------
@@ -265,7 +266,7 @@ export function planPickups(bookings, { rules, plan, today, announced = [], incl
   const list = stays(bookings, rules, plan, { includeTentative });
   const past = announced.filter((p) => p.date < today);
   const pickups = groupPickups(list, announced, today, rules, plan);
-  const { shortages } = returnDeadlines(pickups, list, past, today, rules, plan);
+  const { shortages, stockNow } = returnDeadlines(pickups, list, past, today, rules, plan);
   for (const p of pickups) {
     p.notifyBy = laundryDaysBefore(p.date, rules.noticeDays, rules);
     p.fingerprint = pickupFingerprint(p);
@@ -274,7 +275,7 @@ export function planPickups(bookings, { rules, plan, today, announced = [], incl
     }
     if (p.returnFor?.kits.assumed) p.warnings.push(`nombre de voyageurs inconnu pour la réservation ${p.returnFor.id} (capacité maximale retenue)`);
   }
-  return { pickups, shortages, stays: list };
+  return { pickups, shortages, stockNow, stays: list };
 }
 
 /** Ramassages à annoncer aujourd'hui : préavis atteint, pas encore passés. */

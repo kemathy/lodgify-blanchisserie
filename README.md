@@ -146,7 +146,10 @@ npm run deploy
 Le déploiement affiche l'URL du Worker, du type
 `https://lodgify-blanchisserie.<compte>.workers.dev`.
 
-- **Aperçu sans envoi** (ce qui partirait maintenant, ramassages prévus, alertes) :
+- **Page d'état** à garder en favori (dernier passage, alertes, prochains
+  ramassages avec le contenu exact des mails, stock de linge, historique des
+  envois) : `https://…workers.dev/dashboard?token=<ADMIN_TOKEN>`
+- **Aperçu sans envoi** au format JSON (ce qui partirait maintenant, ramassages prévus, alertes) :
   `https://…workers.dev/preview?token=<ADMIN_TOKEN>`
 - **Envoi réel**, avec `MAIL_TO` = ton adresse :
   `curl -X POST "https://…workers.dev/run?token=<ADMIN_TOKEN>"`
@@ -206,17 +209,17 @@ SMS en plus du mail (facultatif) : secrets `SMS_TO` (format `+33…`) et
 - **Clé Lodgify renouvelée** : `npx wrangler secret put LODGIFY_API_KEY`.
 - **Stock modifié** (achat, perte, linge abîmé) : mettre à jour `STOCK` dans
   `wrangler.toml` puis `npm run deploy`.
-- **Si healthchecks.io alerte** : ouvrir `/preview?token=…` pour voir l'erreur
+- **Si healthchecks.io alerte** : ouvrir `/dashboard?token=…` pour voir l'erreur
   et le plan des ramassages, et prévenir la blanchisserie à la main si besoin.
 
 ## Développement
 
 ```sh
-npm test        # 51 tests (calculs, planification, Worker complet avec réseau simulé)
+npm test        # 52 tests (calculs, planification, Worker complet avec réseau simulé)
 npm run dev     # Worker local ; http://localhost:8787/__scheduled?cron=0+8+*+*+* lance le cron
 ```
 
 Code : `src/linen.js` (dates, jours fériés, voyageurs, lits),
 `src/planning.js` (regroupement des ramassages, stock, dates de retour,
-messages) et `src/index.js` (Lodgify, Brevo, registre KV, healthchecks,
+messages), `src/dashboard.js` (page d'état) et `src/index.js` (Lodgify, Brevo, registre KV, healthchecks,
 routes HTTP).
