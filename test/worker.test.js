@@ -48,7 +48,6 @@ const env = () => ({
   GREETING: 'Bonjour Madame,',
   SIGNATURE: 'Hôte',
   PROPERTY_LABEL: 'Gîte Test',
-  CHECKOUT_TIME: '11h',
 });
 
 // jeudi 3 décembre 2026, 9 h à Paris
@@ -60,24 +59,26 @@ const pings = () => calls.filter((c) => c.url.hostname === 'hc-ping.com').map((c
 beforeEach(() => {
   calls = [];
   bookings = [
-    raw(1, '2026-12-01', '2026-12-05', { adults: 2, children: 2 }), // départ samedi
-    raw(2, '2026-12-11', '2026-12-13', { adults: 6 }),
+    raw(1, '2026-11-30', '2026-12-04', { adults: 4 }), // départ vendredi
+    raw(2, '2026-12-04', '2026-12-06', { adults: 2, children: 2 }), // départ dimanche
+    raw(3, '2026-12-11', '2026-12-13', { adults: 6 }),
   ];
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('traitement quotidien', () => {
-  it('annonce le départ du samedi le jeudi, une seule fois', async () => {
+  it('annonce un seul ramassage le jeudi pour les départs de vendredi et dimanche', async () => {
     const e = env();
     const report = await runScheduled(e, THURSDAY_9H);
-    expect(report.announced).toEqual(['linen-10-2026-12-05-1']);
+    expect(report.announced).toEqual(['2026-12-07']);
+    expect(report.pickups.map((p) => p.date)).toEqual(['2026-12-07', '2026-12-14']);
     const [mail] = mails();
     expect(mail.to).toEqual([{ email: 'blanchisserie@exemple.fr' }]);
     expect(mail.cc).toEqual([{ email: 'hote@exemple.fr' }]);
-    expect(mail.subject).toBe('Gîte Test – linge : départ du samedi 5 décembre');
-    expect(mail.textContent).toContain('Ramassage possible : lundi 7 décembre');
-    expect(mail.textContent).toContain('PROCHAINE ARRIVÉE le vendredi 11 décembre – 6 pers.');
+    expect(mail.subject).toBe('Gîte Test – linge : ramassage du lundi 7 décembre');
+    expect(mail.textContent).toContain('linge des départs du vendredi 4 décembre et dimanche 6 décembre');
+    expect(mail.textContent).toContain('Retour du linge propre');
     expect(pings()).toEqual(['/uuid/start', '/uuid']);
 
     calls = [];
@@ -102,24 +103,26 @@ describe('traitement quotidien', () => {
     await runScheduled(e, THURSDAY_9H);
     calls = [];
 
-    bookings[1] = raw(2, '2026-12-11', '2026-12-13', { adults: 8 });
+    bookings[1] = raw(2, '2026-12-04', '2026-12-06', { adults: 6 });
     const report = await runPipeline(e, { mode: 'webhook', now: new Date('2026-12-03T14:00:00Z') });
-    expect(report.corrected).toEqual(['linen-10-2026-12-05-1']);
+    expect(report.corrected).toEqual(['2026-12-07']);
     expect(mails()[0].subject.startsWith('CORRECTIF')).toBe(true);
-    expect(mails()[0].textContent).toContain('8 pers.');
+    expect(mails()[0].textContent).toContain('4 parure(s) lit double');
 
     calls = [];
     expect((await runPipeline(e, { mode: 'webhook', now: new Date('2026-12-03T14:05:00Z') })).corrected).toEqual([]);
 
     bookings[0].status = 'Declined';
+    bookings[1].status = 'Declined';
     calls = [];
     const cancelled = await runPipeline(e, { mode: 'webhook', now: new Date('2026-12-03T15:00:00Z') });
-    expect(cancelled.cancelled).toEqual(['linen-10-2026-12-05-1']);
+    expect(cancelled.cancelled).toEqual(['2026-12-07']);
     expect(mails()[0].subject.startsWith('ANNULATION')).toBe(true);
+    expect(e.STATE.data.size).toBe(0);
   });
 
   it('alerte si le nombre de voyageurs est inconnu', async () => {
-    bookings[0] = raw(1, '2026-12-01', '2026-12-05', { adults: 0 });
+    bookings[0] = raw(1, '2026-11-30', '2026-12-04', { adults: 0 });
     await runScheduled(env(), THURSDAY_9H);
     const alert = mails().find((m) => m.subject.startsWith('⚠️'));
     expect(alert.textContent).toContain('nombre de voyageurs inconnu');
@@ -151,15 +154,15 @@ describe('HTTP', () => {
     const res = await call(env(), 'GET', '/preview?token=admin');
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.upcoming.length).toBeGreaterThan(0);
+    expect(body.pickups.length).toBe(2);
     expect(mails()).toHaveLength(0);
   });
 
-  it('oublie un lot pour rejouer un test', async () => {
+  it('oublie un ramassage pour rejouer un test', async () => {
     const e = env();
     await runScheduled(e, THURSDAY_9H);
     const res = await call(e, 'POST', '/forget?token=admin&all=1');
-    expect((await res.json()).forgotten).toEqual(['linen-10-2026-12-05-1']);
+    expect((await res.json()).forgotten).toEqual(['2026-12-07']);
     expect(e.STATE.data.size).toBe(0);
   });
 });

@@ -2,7 +2,8 @@
 
 Worker Cloudflare qui prévient automatiquement une **blanchisserie** à chaque
 départ de voyageurs d'un logement géré dans **Lodgify** : linge sale à
-récupérer, date de ramassage, linge propre à livrer pour l'arrivée suivante.
+récupérer, ramassages regroupés au mieux, et date limite de retour du linge
+propre calculée à partir du stock.
 
 - Gratuit (offre gratuite de Cloudflare Workers, de Brevo et de healthchecks.io).
 - Aucune infrastructure à héberger, aucune base de données à entretenir.
@@ -15,54 +16,69 @@ récupérer, date de ramassage, linge propre à livrer pour l'arrivée suivante.
 
 Chaque jour à **9 h (heure de Paris)**, le Worker :
 
-1. lit les réservations Lodgify (séjours en cours, à venir, départs du jour) ;
-2. calcule un **lot** par départ ;
-3. si c'est un jour ouvré de la blanchisserie, envoie en **un seul mail** les
-   lots dont le **préavis** est atteint et qui n'ont pas encore été annoncés ;
-4. compare les lots déjà annoncés à la situation du jour : **correctif** si le
-   nombre de voyageurs ou l'arrivée suivante a changé, **annulation** si la
-   réservation a disparu ;
-5. envoie un signal à healthchecks.io (`/start`, puis succès ou `/fail`).
+1. lit les réservations Lodgify (séjours en cours, à venir, départs des 3
+   derniers jours) ;
+2. **regroupe les départs en ramassages** : le linge sale n'attend jamais plus
+   de `DIRTY_MAX_DAYS` jours (3 par défaut) au logement, et chaque ramassage
+   est placé le plus tôt possible (premier jour ouvré après le dernier départ
+   du groupe). Un départ le vendredi et un autre le dimanche donnent donc un
+   seul ramassage le lundi ;
+3. **calcule, grâce au stock de linge, la date limite de retour** du linge
+   propre de chaque ramassage : le dernier jour ouvré avant la première
+   préparation de lits que le stock, réserve de sécurité déduite, ne
+   couvrirait plus. Sinon : « sans urgence ». La blanchisserie regroupe ses
+   retours comme elle l'entend avant cette date ;
+4. si c'est un jour ouvré, annonce en **un seul mail** les ramassages dont le
+   **préavis** (`NOTICE_DAYS` jours ouvrés avant le ramassage) est atteint ;
+5. compare les ramassages déjà annoncés à la situation du jour : **correctif**
+   si le linge à récupérer change ou si le retour devient plus urgent,
+   **annulation** si tous ses départs ont disparu ;
+6. t'envoie un mail « ⚠️ point à vérifier » (`ALERT_TO`) en cas de nombre de
+   voyageurs inconnu, de retour impossible à temps ou de **stock insuffisant** ;
+7. envoie un signal à healthchecks.io (`/start`, puis succès ou `/fail`).
 
 Avec les **webhooks Lodgify** branchés (étape 6), le même traitement se relance
-à chaque changement de réservation : les correctifs partent tout de suite, et
-une réservation de dernière minute est annoncée dans la journée (entre 9 h et
-19 h, sinon le lendemain matin).
+à chaque changement de réservation : correctifs immédiats, et ramassage d'une
+réservation de dernière minute annoncé dans la journée (entre 9 h et 19 h,
+sinon le lendemain matin).
 
-### Préavis (2 jours ouvrés, lundi → vendredi)
+### Exemples (lundi → vendredi, préavis 2 jours ouvrés, sale 3 jours maximum)
 
-| Départ | Annoncé le | Ramassage proposé |
+| Départs | Ramassage | Annoncé le |
 |---|---|---|
-| Vendredi | Mercredi | Vendredi |
-| Samedi | Jeudi | Lundi |
-| Dimanche | Jeudi | Lundi |
-| Lundi | Jeudi | Lundi |
-| Mercredi | Lundi | Mercredi |
+| Vendredi + dimanche | Lundi (un seul passage) | Jeudi |
+| Samedi | Lundi | Jeudi |
+| Mercredi + dimanche suivant | Mercredi, puis lundi | Lundi, puis jeudi |
 
 Les jours fériés français (calculés automatiquement, Pâques compris) comptent
 comme le week-end.
 
-### Linge calculé
+### Linge et stock
 
-Adultes **par deux dans les lits doubles**, enfants et adulte resté seul dans
-les **lits simples**, surplus vers les doubles libres puis le canapé. Une ou
-deux personnes : un seul lit double. **Bébés exclus.** Une grande et une petite
-serviette par voyageur, plus les tapis de bain.
+Par séjour : adultes **par deux dans les lits doubles** (parure, drap housse,
+taie de traversin), enfants et adulte resté seul dans les **lits simples**
+(parure, drap housse), surplus vers les doubles libres puis le canapé ; une ou
+deux personnes occupent un seul lit double ; **bébés exclus**. Une grande et
+une petite serviette par voyageur, `BATH_MATS` tapis de bain,
+`TEA_TOWELS_PER_STAY` torchons et `HAND_TOWELS_PER_STAY` serviettes à mains.
 
-Le nombre de voyageurs est lu dans `guest_breakdown` (adultes, enfants, bébés).
-S'il est inconnu (blocage propriétaire, canal qui ne le transmet pas), le lot
-retient la **capacité maximale** et un mail « ⚠️ point à vérifier » part vers
-`ALERT_TO`. Même chose pour une arrivée le jour même d'un départ.
+Le linge propre sort du stock **le jour du départ précédent** (lits refaits
+après le ménage), ou le jour de l'arrivée s'il n'y a pas de séjour juste avant.
+`RESERVE_SETS` jeux complets restent toujours en réserve. Hypothèse prudente :
+chaque lot revient au plus tard à sa date limite.
+
+Le nombre de voyageurs est lu dans `guest_breakdown`. S'il est inconnu
+(blocage propriétaire, canal qui ne le transmet pas), la capacité maximale est
+retenue et une alerte part.
 
 ### Exemple de mail
 
 ```
 Bonjour Madame,
 
-DÉPART le samedi 5 décembre (départ des voyageurs à 11h) – 4 pers.
-Linge sale à récupérer : 1 kit(s) lit double (parure + drap housse + taie de traversin) ; 2 kit(s) lit simple (parure + drap housse) ; 4 grande(s) et 4 petite(s) serviette(s) ; 1 tapis de bain.
-Ramassage possible : lundi 7 décembre (départ hors jour ouvré).
-PROCHAINE ARRIVÉE le vendredi 11 décembre – 6 pers. Linge propre à livrer avant : 2 kit(s) lit double (…) ; 2 kit(s) lit simple (…) ; 6 grande(s) et 6 petite(s) serviette(s) ; 1 tapis de bain.
+RAMASSAGE le lundi 7 décembre (linge des départs du vendredi 4 décembre et dimanche 6 décembre)
+Linge à récupérer : 3 parure(s) lit double ; 3 drap(s) housse lit double ; 3 taie(s) de traversin ; 2 parure(s) lit simple ; 2 drap(s) housse lit simple ; 8 grande(s) serviette(s) ; 8 petite(s) serviette(s) ; 2 tapis de bain ; 6 torchon(s).
+Retour du linge propre : au plus tard le vendredi 11 décembre au matin (arrivée de 2 pers.).
 
 Merci et bonne journée,
 Signature
@@ -130,12 +146,12 @@ npm run deploy
 Le déploiement affiche l'URL du Worker, du type
 `https://lodgify-blanchisserie.<compte>.workers.dev`.
 
-- **Aperçu sans envoi** (ce qui partirait maintenant, lots à venir, alertes) :
+- **Aperçu sans envoi** (ce qui partirait maintenant, ramassages prévus, alertes) :
   `https://…workers.dev/preview?token=<ADMIN_TOKEN>`
 - **Envoi réel**, avec `MAIL_TO` = ton adresse :
   `curl -X POST "https://…workers.dev/run?token=<ADMIN_TOKEN>"`
-- **Remise à zéro** après le test, pour que les lots soient de nouveau
-  « à annoncer » :
+- **Remise à zéro** après le test, pour que les ramassages soient de nouveau
+  « à annoncer » (`&date=AAAA-MM-JJ` pour un seul) :
   `curl -X POST "https://…workers.dev/forget?token=<ADMIN_TOKEN>&all=1"`
 
 Quand tout est bon : `npx wrangler secret put MAIL_TO` avec l'adresse de la
@@ -172,7 +188,11 @@ chaque appel, ce qui le rend insensible aux doublons et à l'ordre d'arrivée.
 | `BEDS_DOUBLE` / `BEDS_SINGLE` | `2` / `4` | Lits du logement |
 | `BATH_MATS` | `1` | Tapis de bain par rotation |
 | `INCLUDE_TENTATIVE` | `false` | Compter aussi les réservations provisoires |
-| `CHECKOUT_TIME` | `11h` | Heure de départ affichée |
+| `DIRTY_MAX_DAYS` | `3` | Jours maximum d'attente du linge sale au logement |
+| `RESERVE_SETS` | `1` | Jeux complets gardés en réserve |
+| `TEA_TOWELS_PER_STAY` | `3` | Torchons par séjour |
+| `HAND_TOWELS_PER_STAY` | `0` | Serviettes à mains par séjour |
+| `STOCK` | 4 jeux | Stock total par article : `parure160`, `drap160`, `taie`, `parure90`, `drap90`, `grande`, `petite`, `main`, `tapis`, `torchon` |
 
 SMS en plus du mail (facultatif) : secrets `SMS_TO` (format `+33…`) et
 `SMS_SENDER` (expéditeur enregistré chez Brevo, 11 caractères maximum).
@@ -184,15 +204,19 @@ SMS en plus du mail (facultatif) : secrets `SMS_TO` (format `+33…`) et
 - **Changer un réglage** : modifier `wrangler.toml` puis `npm run deploy`, ou
   `npx wrangler secret put …` pour un secret.
 - **Clé Lodgify renouvelée** : `npx wrangler secret put LODGIFY_API_KEY`.
+- **Stock modifié** (achat, perte, linge abîmé) : mettre à jour `STOCK` dans
+  `wrangler.toml` puis `npm run deploy`.
 - **Si healthchecks.io alerte** : ouvrir `/preview?token=…` pour voir l'erreur
-  et les lots du jour, et prévenir la blanchisserie à la main si besoin.
+  et le plan des ramassages, et prévenir la blanchisserie à la main si besoin.
 
 ## Développement
 
 ```sh
-npm test        # 43 tests (calculs et Worker complet, réseau simulé)
+npm test        # 51 tests (calculs, planification, Worker complet avec réseau simulé)
 npm run dev     # Worker local ; http://localhost:8787/__scheduled?cron=0+8+*+*+* lance le cron
 ```
 
-Code : `src/linen.js` (calculs purs : dates, jours fériés, lits, lots,
-messages) et `src/index.js` (Lodgify, Brevo, registre KV, healthchecks, routes HTTP).
+Code : `src/linen.js` (dates, jours fériés, voyageurs, lits),
+`src/planning.js` (regroupement des ramassages, stock, dates de retour,
+messages) et `src/index.js` (Lodgify, Brevo, registre KV, healthchecks,
+routes HTTP).

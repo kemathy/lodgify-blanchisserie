@@ -8,23 +8,21 @@
 //   de dernière minute annoncées dans la journée).
 // - Le registre des lots annoncés est gardé dans Workers KV.
 
+import { addDays, formatDay, hourIn, isLaundryDay, normalizeBooking, rulesFromEnv, todayIn } from './linen.js';
 import {
-  buildRuns,
-  dueRuns,
-  hourIn,
-  isLaundryDay,
-  normalizeBooking,
-  renderCancellation,
-  renderMessages,
-  rulesFromEnv,
-  todayIn,
-} from './linen.js';
+  duePickups,
+  itemLines,
+  planPickups,
+  planningFromEnv,
+  renderPickupCancellation,
+  renderPickups,
+} from './planning.js';
 
 const LODGIFY = 'https://api.lodgify.com';
 const PAGE_SIZE = 50;
 const MAX_PAGES = 10;
-const KEY_PREFIX = 'sent:';
-const RETENTION_DAYS = 14;
+const KEY_PREFIX = 'pickup:';
+const RETENTION_DAYS = 30;
 
 // --- Configuration ---------------------------------------------------------------
 
@@ -35,12 +33,12 @@ export function config(env) {
     runHour: Number.parseInt(env.RUN_HOUR ?? '9', 10),
     webhookHours: [Number.parseInt(env.WEBHOOK_SEND_FROM ?? '9', 10), Number.parseInt(env.WEBHOOK_SEND_UNTIL ?? '19', 10)],
     rules: rulesFromEnv(env),
+    plan: planningFromEnv(env),
     includeTentative: String(env.INCLUDE_TENTATIVE ?? 'false') === 'true',
     propertyId: String(env.PROPERTY_ID ?? ''),
     propertyLabel: env.PROPERTY_LABEL || '',
     greeting: env.GREETING || 'Bonjour,',
     signature: env.SIGNATURE || '',
-    checkout: env.CHECKOUT_TIME || '',
     mailFrom: env.MAIL_FROM,
     mailFromName: env.MAIL_FROM_NAME || env.PROPERTY_LABEL || 'Gîte',
     mailTo: list(env.MAIL_TO),
@@ -82,15 +80,17 @@ async function lodgifyBookings(env, params) {
 }
 
 /**
- * Séjours en cours + à venir + départs du jour. Le filtre « Current » de
- * Lodgify peut exclure une réservation qui part aujourd'hui : on interroge donc
- * aussi explicitement les départs du jour.
+ * Séjours en cours + à venir + départs des derniers jours (linge sale peut-être
+ * pas encore ramassé). Le filtre « Current » de Lodgify peut exclure une
+ * réservation qui part aujourd'hui : on interroge donc explicitement les
+ * départs par date.
  */
-export async function fetchBookings(env, today) {
+export async function fetchBookings(env, today, daysBack = 3) {
+  const recent = Array.from({ length: daysBack + 1 }, (_, i) => addDays(today, -i));
   const lists = await Promise.all([
     lodgifyBookings(env, { stayFilter: 'Current' }),
     lodgifyBookings(env, { stayFilter: 'Upcoming' }),
-    lodgifyBookings(env, { stayFilter: 'DepartureDate', stayFilterDate: today }),
+    ...recent.map((day) => lodgifyBookings(env, { stayFilter: 'DepartureDate', stayFilterDate: day })),
   ]);
   const byId = new Map();
   for (const raw of lists.flat()) {
@@ -156,17 +156,18 @@ async function loadRegistry(env) {
   return entries;
 }
 
-async function remember(env, run, nowIso) {
-  const expires = new Date(`${run.departure}T00:00:00Z`).getTime() / 1000 + RETENTION_DAYS * 86400;
+async function remember(env, pickup, nowIso, previous) {
+  const expires = new Date(`${pickup.date}T00:00:00Z`).getTime() / 1000 + RETENTION_DAYS * 86400;
   await env.STATE.put(
-    KEY_PREFIX + run.uid,
+    KEY_PREFIX + pickup.date,
     JSON.stringify({
-      notifiedAt: nowIso,
-      fingerprint: run.fingerprint,
-      departure: run.departure,
-      propertyId: run.propertyId,
-      propertyName: run.propertyName,
-      bookingId: run.bookingId,
+      date: pickup.date,
+      departures: pickup.departures.map((s) => s.id),
+      items: pickup.items,
+      returnBy: pickup.returnBy,
+      fingerprint: pickup.fingerprint,
+      notifiedAt: previous?.notifiedAt ?? nowIso,
+      updatedAt: nowIso,
     }),
     { expiration: Math.max(Math.floor(expires), Math.floor(Date.now() / 1000) + 3600) },
   );
@@ -184,70 +185,82 @@ export async function runPipeline(env, { mode = 'cron', dryRun = false, now = ne
   const cfg = config(env);
   const today = todayIn(cfg.tz, now);
   const hour = hourIn(cfg.tz, now);
-  const bookings = await fetchBookings(env, today);
-  const runs = buildRuns(bookings, cfg.rules, { includeTentative: cfg.includeTentative, propertyId: cfg.propertyId });
+  let bookings = await fetchBookings(env, today, cfg.plan.dirtyMaxDays);
+  if (cfg.propertyId) bookings = bookings.filter((b) => b.propertyId === cfg.propertyId);
   const registry = await loadRegistry(env);
-  const current = new Map(runs.map((r) => [r.uid, r]));
-  const msgOpts = { greeting: cfg.greeting, signature: cfg.signature, checkout: cfg.checkout, propertyLabel: cfg.propertyLabel };
+  const announced = [...registry.values()];
+  const { pickups, shortages } = planPickups(bookings, {
+    rules: cfg.rules,
+    plan: cfg.plan,
+    today,
+    announced,
+    includeTentative: cfg.includeTentative,
+  });
+  const msgOpts = { greeting: cfg.greeting, signature: cfg.signature, propertyLabel: cfg.propertyLabel };
 
-  // 1. Lots déjà annoncés qui ont changé ou disparu
+  // 1. Ramassages déjà annoncés : correctif, annulation ou mise à jour silencieuse
   const corrections = [];
   const cancellations = [];
-  for (const [uid, entry] of registry) {
-    const run = current.get(uid);
-    if (run) {
-      if (run.fingerprint !== entry.fingerprint) corrections.push(run);
-    } else if (entry.departure >= today) {
-      cancellations.push({ uid, ...entry });
+  const silent = [];
+  for (const p of pickups.filter((x) => x.announced)) {
+    const before = registry.get(p.date);
+    if (!p.departures.length) {
+      cancellations.push(p.date);
+    } else if (p.fingerprint !== before.fingerprint) {
+      const itemsChanged = JSON.stringify(p.items) !== JSON.stringify(before.items);
+      const earlier = p.returnBy && (!before.returnBy || p.returnBy < before.returnBy);
+      (itemsChanged || earlier ? corrections : silent).push(p);
     }
   }
 
-  // 2. Nouveaux lots à annoncer
+  // 2. Nouveaux ramassages à annoncer
   let canAnnounce = isLaundryDay(today, cfg.rules);
   if (mode === 'webhook') canAnnounce = canAnnounce && hour >= cfg.webhookHours[0] && hour < cfg.webhookHours[1];
-  const pending = canAnnounce ? dueRuns(runs, today).filter((r) => !registry.has(r.uid)) : [];
+  const pending = canAnnounce ? duePickups(pickups, today).filter((p) => !p.announced) : [];
 
+  const warnings = [...new Set([...pending, ...corrections].flatMap((p) => p.warnings))];
   const report = {
     mode,
     today,
-    announced: pending.map((r) => r.uid),
-    corrected: corrections.map((r) => r.uid),
-    cancelled: cancellations.map((c) => c.uid),
-    warnings: [...pending, ...corrections].flatMap((r) => r.warnings),
-    upcoming: runs.filter((r) => r.departure >= today).map((r) => ({
-      uid: r.uid,
-      departure: r.departure,
-      notifyBy: r.notifyBy,
-      pickup: r.pickup,
-      dirty: r.dirty.summary,
-      nextArrival: r.nextArrival,
-      clean: r.clean?.summary ?? null,
-      announced: registry.has(r.uid),
-      warnings: r.warnings,
+    announced: pending.map((p) => p.date),
+    corrected: corrections.map((p) => p.date),
+    cancelled: cancellations,
+    warnings,
+    shortages,
+    pickups: pickups.map((p) => ({
+      date: p.date,
+      announceOn: p.notifyBy,
+      announced: p.announced,
+      departures: p.departures.map((s) => `${s.departure} (${s.kits.guests} pers., résa ${s.id})`),
+      items: itemLines(p.items ?? {}),
+      returnBy: p.returnBy,
+      warnings: p.warnings,
     })),
   };
-
-  if (pending.length) report.message = renderMessages(pending, msgOpts);
+  if (pending.length) report.message = renderPickups(pending, msgOpts);
   if (dryRun) return report;
 
   const nowIso = now.toISOString();
   if (pending.length) {
     await notifyLaundry(env, cfg, report.message);
-    for (const run of pending) await remember(env, run, nowIso);
+    for (const p of pending) await remember(env, p, nowIso);
   }
   if (corrections.length) {
-    await notifyLaundry(env, cfg, renderMessages(corrections, { ...msgOpts, correction: true }));
-    for (const run of corrections) await remember(env, run, nowIso);
+    await notifyLaundry(env, cfg, renderPickups(corrections, { ...msgOpts, correction: true }));
+    for (const p of corrections) await remember(env, p, nowIso, registry.get(p.date));
   }
+  for (const p of silent) await remember(env, p, nowIso, registry.get(p.date));
   if (cancellations.length) {
-    await notifyLaundry(env, cfg, renderCancellation(cancellations, msgOpts));
-    for (const c of cancellations) await env.STATE.delete(KEY_PREFIX + c.uid);
+    await notifyLaundry(env, cfg, renderPickupCancellation(cancellations, msgOpts));
+    for (const d of cancellations) await env.STATE.delete(KEY_PREFIX + d);
   }
-  if (report.warnings.length && cfg.alertTo.length) {
+
+  const alerts = [...warnings, ...shortages];
+  if (alerts.length && cfg.alertTo.length && (pending.length || corrections.length || mode === 'cron')) {
     await sendMail(env, cfg, cfg.alertTo, {
-      subject: `⚠️ Blanchisserie : point à vérifier (${today})`,
-      text: `Envoyé à la blanchisserie, mais à vérifier :\n- ${report.warnings.join('\n- ')}`,
-      html: `<p>Envoyé à la blanchisserie, mais à vérifier :</p><ul>${report.warnings.map((w) => `<li>${w}</li>`).join('')}</ul>`,
+      subject: `⚠️ Blanchisserie : point à vérifier (${formatDay(today)})`,
+      text: `À vérifier :\n- ${alerts.join('\n- ')}`,
+      html: `<p>À vérifier :</p><ul>${alerts.map((w) => `<li>${w}</li>`).join('')}</ul>`,
     });
   }
   return report;
@@ -270,7 +283,7 @@ async function scheduled(env, now = new Date()) {
   await ping(env, '/start');
   try {
     const report = await runPipeline(env, { mode: 'cron', now });
-    await ping(env, '', `annoncés ${report.announced.length}, correctifs ${report.corrected.length}, annulations ${report.cancelled.length}`);
+    await ping(env, '', `ramassages annoncés ${report.announced.length}, correctifs ${report.corrected.length}, annulations ${report.cancelled.length}`);
     return report;
   } catch (err) {
     await ping(env, '/fail', String(err?.stack || err));
@@ -309,13 +322,13 @@ async function handleFetch(request, env) {
         if (!authorized(url, env.ADMIN_TOKEN)) return json({ error: 'token' }, 401);
         return json(await runPipeline(env, { mode: 'manual' }));
 
-      // Oublie un lot annoncé (après un test) : ?uid=… ou ?all=1
+      // Oublie un ramassage annoncé (après un test) : ?date=AAAA-MM-JJ ou ?all=1
       case 'POST /forget': {
         if (!authorized(url, env.ADMIN_TOKEN)) return json({ error: 'token' }, 401);
         const uids = url.searchParams.get('all') === '1'
           ? [...(await loadRegistry(env)).keys()]
-          : url.searchParams.getAll('uid');
-        for (const uid of uids) await env.STATE.delete(KEY_PREFIX + uid);
+          : url.searchParams.getAll('date');
+        for (const d of uids) await env.STATE.delete(KEY_PREFIX + d);
         return json({ forgotten: uids });
       }
 

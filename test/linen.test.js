@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RULES,
   bedAllocation,
-  buildRuns,
   computeKits,
-  dueRuns,
   easter,
   formatDay,
   frenchHolidays,
@@ -13,16 +11,12 @@ import {
   laundryDaysBefore,
   nextLaundryDay,
   normalizeBooking,
-  renderCancellation,
-  renderMessages,
   rulesFromEnv,
   todayIn,
 } from '../src/linen.js';
 import { raw } from './helpers.js';
 
 const RULES = { ...DEFAULT_RULES };
-
-const runsOf = (...items) => buildRuns(items.map(normalizeBooking), RULES);
 
 describe('dates', () => {
   it('calcule Pâques et les jours fériés', () => {
@@ -103,76 +97,6 @@ describe('lits', () => {
   it('retient la capacité maximale si les voyageurs sont inconnus', () => {
     const k = computeKits(normalizeBooking(raw(1, '2026-12-01', '2026-12-05', { adults: 0 })), RULES);
     expect([k.assumed, k.double, k.single, k.guests]).toEqual([true, 2, 4, 8]);
-  });
-});
-
-describe('lots', () => {
-  it('relie chaque départ à l’arrivée suivante', () => {
-    const runs = runsOf(
-      raw(1, '2026-12-01', '2026-12-05', { adults: 2, children: 2 }),
-      raw(2, '2026-12-11', '2026-12-13', { adults: 6 }),
-    );
-    expect(runs.map((r) => r.bookingId)).toEqual(['1', '2']);
-    const [first] = runs;
-    expect(first.uid).toBe('linen-10-2026-12-05-1');
-    expect(first.pickup).toBe('2026-12-07');
-    expect(first.notifyBy).toBe('2026-12-03');
-    expect([first.dirty.double, first.dirty.single]).toEqual([1, 2]);
-    expect(first.nextArrival).toBe('2026-12-11');
-    expect([first.clean.double, first.clean.single]).toEqual([2, 2]);
-    expect(first.warnings).toEqual([]);
-    expect(runs[1].clean).toBeNull();
-  });
-
-  it('signale une arrivée le jour même', () => {
-    const [run] = runsOf(raw(1, '2026-12-01', '2026-12-05'), raw(2, '2026-12-05', '2026-12-08'));
-    expect(run.turnover).toBe(true);
-    expect(run.warnings.join()).toContain('jour même');
-  });
-
-  it('ignore les réservations annulées', () => {
-    const runs = runsOf(raw(1, '2026-12-01', '2026-12-05'), raw(2, '2026-12-06', '2026-12-08', { status: 'Declined' }));
-    expect(runs).toHaveLength(1);
-    expect(runs[0].clean).toBeNull();
-  });
-
-  it('change d’empreinte quand les voyageurs changent', () => {
-    const [a] = runsOf(raw(1, '2026-12-01', '2026-12-05', { adults: 2 }));
-    const [b] = runsOf(raw(1, '2026-12-01', '2026-12-05', { adults: 6 }));
-    expect(a.fingerprint).not.toBe(b.fingerprint);
-  });
-
-  it('sélectionne les lots dont le préavis est atteint', () => {
-    const runs = runsOf(raw(1, '2026-12-01', '2026-12-05'), raw(2, '2026-12-06', '2026-12-09'));
-    expect(dueRuns(runs, '2026-12-02').map((r) => r.bookingId)).toEqual([]);
-    expect(dueRuns(runs, '2026-12-03').map((r) => r.bookingId)).toEqual(['1']);
-    expect(dueRuns(runs, '2026-12-07').map((r) => r.bookingId)).toEqual(['2']);
-  });
-});
-
-describe('messages', () => {
-  it('rédige mail et SMS', () => {
-    const runs = runsOf(raw(1, '2026-12-01', '2026-12-05', { adults: 6 }), raw(2, '2026-12-11', '2026-12-13', { adults: 2, children: 2 }));
-    const msg = renderMessages(runs.slice(0, 1), {
-      greeting: 'Bonjour Madame,',
-      signature: 'Hôte',
-      checkout: '11h',
-      propertyLabel: 'Gîte Test',
-    });
-    expect(msg.subject).toBe('Gîte Test – linge : départ du samedi 5 décembre');
-    expect(msg.text).toContain('Bonjour Madame,');
-    expect(msg.text).toContain('DÉPART le samedi 5 décembre (départ des voyageurs à 11h) – 6 pers.');
-    expect(msg.text).toContain('Ramassage possible : lundi 7 décembre (départ hors jour ouvré).');
-    expect(msg.text).toContain('PROCHAINE ARRIVÉE le vendredi 11 décembre – 4 pers.');
-    expect(msg.text.endsWith('Hôte')).toBe(true);
-    expect(msg.sms).toContain('1 double, 2 simple');
-    expect(renderMessages(runs.slice(0, 1), { correction: true }).subject.startsWith('CORRECTIF')).toBe(true);
-  });
-
-  it('rédige une annulation', () => {
-    const msg = renderCancellation([{ departure: '2026-12-05', propertyName: 'Gîte Test' }]);
-    expect(msg.subject.startsWith('ANNULATION')).toBe(true);
-    expect(msg.text).toContain('samedi 5 décembre');
   });
 });
 

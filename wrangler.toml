@@ -35,7 +35,14 @@ BEDS_DOUBLE = "2"
 BEDS_SINGLE = "4"
 BATH_MATS = "1"
 INCLUDE_TENTATIVE = "false"
-CHECKOUT_TIME = "11h"
+
+# Regroupement des ramassages et stock de linge
+DIRTY_MAX_DAYS = "3"             # le linge sale n'attend pas plus de N jours au logement
+RESERVE_SETS = "1"               # jeux complets gardés en réserve (jamais comptés comme disponibles)
+TEA_TOWELS_PER_STAY = "3"        # torchons par séjour
+HAND_TOWELS_PER_STAY = "0"       # serviettes à mains par séjour
+# Stock total (propre + en service + sale + à la blanchisserie)
+STOCK = "parure160=8, drap160=8, taie=8, parure90=16, drap90=16, grande=32, petite=32, main=0, tapis=8, torchon=12"
 
 # Données personnelles : JAMAIS dans ce fichier (dépôt public).
 # Elles se déclarent comme secrets : npx wrangler secret put NOM
