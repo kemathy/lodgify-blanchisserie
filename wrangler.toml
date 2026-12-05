@@ -3,13 +3,13 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
-# Deux crons (UTC) : 7 h en heure d'été, 8 h en heure d'hiver = 9 h à Paris.
-# Le code ne garde que celui qui tombe à RUN_HOUR, heure de Paris.
+# Un passage toutes les heures : correctifs et annulations dans l'heure,
+# annonces les jours ouvrés dans la plage d'envoi (réglable dans l'interface).
 [triggers]
-crons = ["0 7 * * *", "0 8 * * *"]
+crons = ["0 * * * *"]
 
-# Registre des lots déjà annoncés.
-# Créer avec : npx wrangler kv namespace create STATE, puis coller l'id ici.
+# Configuration (lieux, logements, stock, articles), registre des annonces,
+# journal. Créer avec : npx wrangler kv namespace create STATE, puis coller l'id.
 [[kv_namespaces]]
 binding = "STATE"
 id = "A_REMPLACER"
@@ -19,49 +19,11 @@ enabled = true
 
 [vars]
 TZ = "Europe/Paris"
-RUN_HOUR = "9"
-# Annonces déclenchées par un webhook Lodgify : seulement entre ces heures
-WEBHOOK_SEND_FROM = "9"
-WEBHOOK_SEND_UNTIL = "19"
 
-# Blanchisserie : jours ouvrés (0 = dimanche … 6 = samedi), jours fériés, préavis
-LAUNDRY_WORKDAYS = "1,2,3,4,5"
-PUBLIC_HOLIDAYS = "true"
-NOTICE_DAYS = "2"
-
-# Logement (valeurs non personnelles)
-PROPERTY_ID = ""                 # vide = tous les logements du compte
-BEDS_DOUBLE = "2"
-BEDS_SINGLE = "4"
-BATH_MATS = "1"
-INCLUDE_TENTATIVE = "false"
-
-# Regroupement des ramassages et stock de linge
-DIRTY_MAX_DAYS = "3"             # le linge sale n'attend pas plus de N jours au logement
-RESERVE_SETS = "1"               # jeux complets gardés en réserve (jamais comptés comme disponibles)
-TEA_TOWELS_PER_STAY = "3"        # torchons par séjour
-HAND_TOWELS_PER_STAY = "2"       # serviettes à mains par séjour
-# Stock total (propre + en service + sale + à la blanchisserie)
-STOCK = "parure160=8, drap160=8, taie=8, parure90=16, drap90=16, grande=32, petite=32, main=16, tapis=8, torchon=12"
-
-# Données personnelles : JAMAIS dans ce fichier (dépôt public).
-# Elles se déclarent comme secrets : npx wrangler secret put NOM
-#
-#   Obligatoires
-#     LODGIFY_API_KEY  clé API Lodgify (Paramètres → Public API)
-#     BREVO_API_KEY    clé API Brevo (SMTP & API → API keys)
-#     MAIL_FROM        adresse d'expédition (domaine authentifié chez Brevo)
-#     MAIL_TO          adresse(s) de la blanchisserie, séparées par des virgules
-#     ADMIN_TOKEN      jeton pour /preview, /run, /forget (chaîne aléatoire)
-#     WEBHOOK_TOKEN    jeton de l'URL de webhook donnée à Lodgify (chaîne aléatoire)
-#     HC_PING_URL      https://hc-ping.com/<uuid> (healthchecks.io)
-#
-#   Facultatifs
-#     MAIL_FROM_NAME   nom d'expéditeur
-#     MAIL_CC          copie (ex. ta propre adresse)
-#     ALERT_TO         destinataire des points à vérifier
-#     PROPERTY_LABEL   nom du logement dans les messages
-#     GREETING         formule d'appel (défaut « Bonjour, »)
-#     SIGNATURE        signature
-#     SMS_TO           numéro de la blanchisserie au format +33…, pour doubler par SMS
-#     SMS_SENDER       expéditeur SMS enregistré chez Brevo (11 caractères max)
+# Tout le reste se règle dans l'interface web. Aucune donnée personnelle ici
+# (dépôt public). Secrets (npx wrangler secret put NOM) :
+#   LODGIFY_API_KEY     clé API Lodgify (Paramètres → Public API)
+#   BREVO_API_KEY       clé API Brevo (SMTP & API → API keys)
+#   HC_PING_URL         https://hc-ping.com/<uuid> (healthchecks.io)
+#   ACCESS_TEAM_DOMAIN  ex. monequipe.cloudflareaccess.com
+#   ACCESS_AUD          « Application Audience (AUD) Tag » de l'application Access
