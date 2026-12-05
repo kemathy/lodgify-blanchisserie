@@ -103,7 +103,8 @@ git clone https://github.com/kemathy/lodgify-blanchisserie
 cd lodgify-blanchisserie
 npm install
 npx wrangler login
-npx wrangler kv namespace create STATE     # coller l'id dans wrangler.toml
+npx wrangler kv namespace create STATE     # ou reprendre l'id de l'espace existant
+                                           # l'id va dans ta copie locale de wrangler.toml, jamais dans le dépôt
 npx wrangler secret put LODGIFY_API_KEY
 npx wrangler secret put BREVO_API_KEY
 npx wrangler secret put HC_PING_URL

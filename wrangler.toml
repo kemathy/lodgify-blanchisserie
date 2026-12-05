@@ -9,7 +9,8 @@ workers_dev = true
 crons = ["0 * * * *"]
 
 # Configuration (lieux, logements, stock, articles), registre des annonces,
-# journal. Créer avec : npx wrangler kv namespace create STATE, puis coller l'id.
+# journal. Remplacer A_REMPLACER par l'id de l'espace KV dans ta copie locale,
+# sans le committer (dépôt public).
 [[kv_namespaces]]
 binding = "STATE"
 id = "A_REMPLACER"
