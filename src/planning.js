@@ -30,7 +30,7 @@ const KEYS = ITEMS.map(([k]) => k);
 // Inventaire de référence : 4 jeux (1 en place + 3 en stock).
 export const DEFAULT_STOCK = Object.freeze({
   parure160: 8, drap160: 8, taie: 8, parure90: 16, drap90: 16,
-  grande: 32, petite: 32, main: 0, tapis: 8, torchon: 12,
+  grande: 32, petite: 32, main: 16, tapis: 8, torchon: 12,
 });
 
 // --- Configuration -------------------------------------------------------------
