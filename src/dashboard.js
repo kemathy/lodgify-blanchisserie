@@ -19,7 +19,7 @@ h2{font-size:17px;font-weight:600;margin:28px 0 10px}.sub{color:var(--mut);font-
 .ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.bad{background:var(--badbg);color:var(--bad)}
 .info{background:var(--infobg);color:var(--info)}.mut{color:var(--mut);font-size:13px}ul{margin:6px 0;padding-left:20px}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line)}
-th{color:var(--mut);font-weight:500;font-size:12px}td.n{text-align:right;font-variant-numeric:tabular-nums}
+th{color:var(--mut);font-weight:500;font-size:12px}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 details{margin-top:10px}summary{cursor:pointer;color:var(--info);font-size:14px}
 pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:8px 0 0}
 .low{color:var(--bad);font-weight:600}`;
@@ -80,7 +80,7 @@ export function renderDashboard(d) {
       <td class="n ${usable < 0 ? 'low' : ''}">${usable}</td></tr>`;
   }).join('');
   const stockCard = `<div class="card" style="overflow-x:auto"><table>
-    <tr><th>Article</th><th>Total</th><th>Sorti</th><th>Propre</th><th>Rés.</th><th>Dispo</th></tr>${stockRows}</table>
+    <tr><th>Article</th><th class="n">Total</th><th class="n">Sorti</th><th class="n">Propre</th><th class="n">Rés.</th><th class="n">Dispo</th></tr>${stockRows}</table>
     <p class="mut" style="margin:8px 0 0">Sorti : dans les lits, sale en attente ou à la blanchisserie (retour supposé à la date limite annoncée). Dispo : propre moins la réserve.</p></div>`;
 
   const pickupCards = pickups.length
