@@ -26,17 +26,35 @@ const LAST_ALERTS_KEY = 'meta:lastAlerts';
 
 // --- Lodgify ---------------------------------------------------------------------
 
+const RETRIES = 4;
+const LODGIFY_CACHE_KEY = 'cache:lodgify';
+const LODGIFY_CACHE_FRESH_MS = 5 * 60 * 1000; // l'interface réutilise les données de moins de 5 min
+const LODGIFY_CACHE_TTL = 24 * 3600; // secours si Lodgify refuse (429) : données de moins de 24 h
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Appel Lodgify, avec nouvelles tentatives espacées si Lodgify limite le débit (429) ou flanche (5xx). */
+async function lodgifyGet(env, url, label) {
+  const base = Number(env.LODGIFY_RETRY_MS ?? 1000);
+  for (let attempt = 1; ; attempt += 1) {
+    const res = await fetch(url, {
+      headers: { 'X-ApiKey': env.LODGIFY_API_KEY, Accept: 'application/json' },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (res.ok) return res.json();
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable || attempt >= RETRIES) throw new Error(`Lodgify ${label} : HTTP ${res.status}`);
+    const after = Number(res.headers.get('retry-after'));
+    await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 20) * 1000 : base * 2 ** (attempt - 1));
+  }
+}
+
 async function lodgifyList(env, path, params = {}) {
   const items = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const url = new URL(path, LODGIFY);
     for (const [k, v] of Object.entries({ page, size: PAGE_SIZE, ...params })) url.searchParams.set(k, String(v));
-    const res = await fetch(url, {
-      headers: { 'X-ApiKey': env.LODGIFY_API_KEY, Accept: 'application/json' },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) throw new Error(`Lodgify ${path} ${params.stayFilter ?? ''} : HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await lodgifyGet(env, url, `${path} ${params.stayFilter ?? ''}`.trim());
     const batch = Array.isArray(data) ? data : (data.items ?? data.Items ?? []);
     items.push(...batch);
     if (batch.length < PAGE_SIZE) break;
@@ -55,21 +73,64 @@ export async function fetchProperties(env) {
  * Séjours en cours + à venir + départs des derniers jours (linge sale peut-être
  * pas encore ramassé). Le filtre « Current » de Lodgify peut exclure une
  * réservation qui part aujourd'hui : on interroge donc les départs par date.
+ * Appels l'un après l'autre : Lodgify refuse les rafales (429).
  */
 export async function fetchBookings(env, today, daysBack = 3) {
   const common = { includeCount: true, includeTransactions: false, includeExternal: true, includeQuoteDetails: false, trash: false };
-  const recent = Array.from({ length: daysBack + 1 }, (_, i) => addDays(today, -i));
-  const lists = await Promise.all([
-    lodgifyList(env, '/v2/reservations/bookings', { ...common, stayFilter: 'Current' }),
-    lodgifyList(env, '/v2/reservations/bookings', { ...common, stayFilter: 'Upcoming' }),
-    ...recent.map((day) => lodgifyList(env, '/v2/reservations/bookings', { ...common, stayFilter: 'DepartureDate', stayFilterDate: day })),
-  ]);
+  const filters = [
+    { stayFilter: 'Current' },
+    { stayFilter: 'Upcoming' },
+    ...Array.from({ length: daysBack + 1 }, (_, i) => ({ stayFilter: 'DepartureDate', stayFilterDate: addDays(today, -i) })),
+  ];
   const byId = new Map();
-  for (const raw of lists.flat()) {
-    const b = normalizeBooking(raw);
-    if (b) byId.set(b.id, b);
+  for (const f of filters) {
+    for (const raw of await lodgifyList(env, '/v2/reservations/bookings', { ...common, ...f })) {
+      const b = normalizeBooking(raw);
+      if (b) byId.set(b.id, b);
+    }
   }
   return [...byId.values()];
+}
+
+/** Liste des logements pour l'interface : depuis le cache s'il existe, sinon Lodgify. */
+export async function cachedProperties(env) {
+  const cached = await env.STATE.get(LODGIFY_CACHE_KEY, 'json').catch(() => null);
+  if (cached && Date.now() - new Date(cached.fetchedAt) < LODGIFY_CACHE_FRESH_MS) return cached.properties;
+  try {
+    return await fetchProperties(env);
+  } catch (err) {
+    if (cached) return cached.properties;
+    throw err;
+  }
+}
+
+/** Message lisible pour une erreur Lodgify. */
+export function lodgifyErrorText(message) {
+  return /HTTP 429/.test(message)
+    ? `Lodgify limite le nombre d'appels et refuse pour l'instant (HTTP 429). Réessaie dans une minute. (${message})`
+    : `Lodgify ne répond pas : ${message}`;
+}
+
+/**
+ * Logements et réservations Lodgify, mis en cache dans KV.
+ * - fresh : toujours interroger Lodgify (passages planifiés et manuels) ;
+ * - sinon (interface, calendrier) : cache de moins de 5 min, et en cas de refus
+ *   de Lodgify, dernières données connues (moins de 24 h), signalées comme anciennes.
+ */
+export async function fetchLodgify(env, today, daysBack, { fresh = false, now = new Date() } = {}) {
+  const cached = await env.STATE.get(LODGIFY_CACHE_KEY, 'json').catch(() => null);
+  const usable = cached && cached.today === today && cached.daysBack >= daysBack;
+  if (!fresh && usable && now - new Date(cached.fetchedAt) < LODGIFY_CACHE_FRESH_MS) return { ...cached, stale: false };
+  try {
+    const properties = await fetchProperties(env);
+    const bookings = await fetchBookings(env, today, daysBack);
+    const data = { today, daysBack, fetchedAt: now.toISOString(), properties, bookings };
+    await env.STATE.put(LODGIFY_CACHE_KEY, JSON.stringify(data), { expirationTtl: LODGIFY_CACHE_TTL }).catch(() => {});
+    return { ...data, stale: false };
+  } catch (err) {
+    if (!fresh && usable) return { ...cached, stale: true, error: err.message };
+    throw err;
+  }
 }
 
 // --- Envois (Brevo) -----------------------------------------------------------------
@@ -167,17 +228,17 @@ export async function forgetPickups(env, keys) {
 // --- Calcul de l'état ------------------------------------------------------------------
 
 /** Tout ce qu'il faut pour planifier (et pour la page d'état). */
-export async function loadState(env, now = new Date()) {
+export async function loadState(env, now = new Date(), { fresh = false } = {}) {
   const config = await loadConfig(env);
   const tz = env.TZ || 'Europe/Paris';
   const today = todayIn(tz, now);
   const hour = hourIn(tz, now);
   const daysBack = Math.max(3, ...config.sites.map((s) => s.dirtyMaxDays));
-  const [lodgifyProperties, bookings, registry] = await Promise.all([
-    fetchProperties(env),
-    fetchBookings(env, today, daysBack),
+  const [lodgify, registry] = await Promise.all([
+    fetchLodgify(env, today, daysBack, { fresh, now }),
     loadRegistry(env),
   ]);
+  const { properties: lodgifyProperties, bookings } = lodgify;
   const names = new Map(lodgifyProperties.map((p) => [p.id, p.name]));
   const plans = config.sites.map((site) => {
     const properties = siteProperties(config, site.id).map((p) => ({ ...p, name: names.get(p.id) || p.name || `Logement ${p.id}` }));
@@ -193,7 +254,8 @@ export async function loadState(env, now = new Date()) {
     });
     return { ...plan, properties, multi: properties.length > 1 };
   });
-  return { config, tz, today, hour, now, lodgifyProperties, bookings, registry, plans };
+  return { config, tz, today, hour, now, lodgifyProperties, bookings, registry, plans,
+    lodgifyAt: lodgify.fetchedAt, lodgifyStale: lodgify.stale ? lodgify.error : null };
 }
 
 // --- Traitement --------------------------------------------------------------------------
@@ -204,7 +266,7 @@ export async function loadState(env, now = new Date()) {
  *   - dryRun : calcule sans rien envoyer ni enregistrer
  */
 export async function runPipeline(env, { now = new Date(), force = false, dryRun = false } = {}) {
-  const state = await loadState(env, now);
+  const state = await loadState(env, now, { fresh: !dryRun });
   const { config, today, hour, registry, plans } = state;
   const { general } = config;
   const nowIso = now.toISOString();

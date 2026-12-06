@@ -212,6 +212,7 @@ Tout est dans l'espace KV lié sous le nom `STATE`.
 | `log:<date>:<id>` | Mail envoyé : type, destinataires, objet, texte | 90 jours |
 | `caltok:<sha256>` | Abonnement au calendrier : nom, lieux, auteur, dates (jamais le jeton en clair) | jusqu'à révocation |
 | `cache:ics:<portée>` | Calendrier généré | 15 minutes |
+| `cache:lodgify` | Dernières données Lodgify (logements, réservations) | 24 h (réutilisées 5 min, ou en secours si Lodgify refuse) |
 | `meta:lastRun` | Résultat du dernier passage | écrasé à chaque passage |
 | `meta:lastAlerts` | Dernière liste d'alertes envoyée (évite les doublons) | écrasé |
 
@@ -305,7 +306,7 @@ perdu, les ramassages à venir sont réannoncés au passage suivant.
 | Requêtes Worker | 24 passages par jour, plus l'interface et les lectures du calendrier | 100 000 par jour |
 | Écritures KV | environ 30 à 60 par jour (dernier passage, journaux, annonces) | 1 000 par jour |
 | Lectures KV | quelques centaines par jour | 100 000 par jour |
-| Appels Lodgify | environ 7 par passage, plus l'interface ; le calendrier est mis en cache 15 min | voir les limites de l'API Lodgify |
+| Appels Lodgify | environ 7 par passage, faits l'un après l'autre ; l'interface et le calendrier réutilisent les données de moins de 5 min (clé `cache:lodgify`) | 750 par minute selon Lodgify, moins en pratique |
 | Mails Brevo | quelques-uns par semaine | 300 par jour |
 
 Les calculs suivent au plus 500 réservations par filtre (10 pages de 50).
@@ -316,6 +317,7 @@ Les calculs suivent au plus 500 réservations par filtre (10 pages de 50).
 |---|---|---|
 | « Cloudflare Access n'est pas configuré » (503) | `ACCESS_TEAM_DOMAIN` ou `ACCESS_AUD` absent | Les déclarer (§ 3.4) |
 | « Accès refusé » (401) après connexion | AUD erroné, ou Access activé sur une autre application | Comparer l'AUD avec celui de l'application qui protège le Worker |
+| « Lodgify limite le nombre d'appels… (HTTP 429) » | Lodgify refuse les rafales d'appels, parfois bien en dessous de sa limite affichée (les adresses de sortie de Cloudflare sont partagées) | Le Worker réessaie seul (4 tentatives espacées) et l'interface affiche alors les dernières données connues. Si cela persiste, patienter quelques minutes ; le passage horaire suivant rattrape les envois |
 | Dernier passage en échec : « Lodgify … HTTP 401 » | Clé Lodgify invalide ou révoquée | Nouvelle clé, `wrangler secret put LODGIFY_API_KEY` |
 | « Brevo /smtp/email : HTTP 401 » | Clé Brevo invalide | Nouvelle clé, `wrangler secret put BREVO_API_KEY` |
 | « Brevo … HTTP 400 » (expéditeur) | Adresse d'expédition hors du domaine authentifié | Corriger dans Réglages, ou authentifier le domaine chez Brevo |

@@ -343,6 +343,12 @@ attendant le retour à la normale, préviens la blanchisserie à la main en
 t'aidant de la page État, qui reste consultable tant que Lodgify répond.
 Transmets l'erreur à l'administrateur.
 
+**« Lodgify limite le nombre d'appels » (HTTP 429)**
+Lodgify refuse temporairement les appels. L'application réessaie seule et, si
+elle a des données de moins de 24 h, les affiche avec un avertissement.
+Patiente une minute puis recharge la page. Les passages horaires rattrapent
+les envois.
+
 **« Stock insuffisant le … »**
 Même si tout le linge revient à temps, il n'y en a pas assez pour les
 arrivées prévues. Achète du linge (puis mets à jour le stock), ou demande un

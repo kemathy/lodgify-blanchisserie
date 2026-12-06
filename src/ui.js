@@ -16,7 +16,8 @@ import {
 } from './config.js';
 import {
   LAST_RUN_KEY,
-  fetchProperties,
+  cachedProperties,
+  lodgifyErrorText,
   forgetPickups,
   loadLog,
   loadState,
@@ -140,7 +141,7 @@ async function pageState(env, ctx) {
     env.STATE.get(LAST_RUN_KEY, 'json'),
   ]);
   if (stateOrErr.error) {
-    return page(ctx, 'État', `<h1>État</h1><div class="card bad">Lodgify ne répond pas : ${esc(stateOrErr.error.message)}</div>`);
+    return page(ctx, 'État', `<h1>État</h1><div class="card bad">${esc(lodgifyErrorText(stateOrErr.error.message))}</div>`);
   }
   const state = stateOrErr;
   const { plans, tz, config } = state;
@@ -156,7 +157,8 @@ async function pageState(env, ctx) {
   const health = !lastRun ? badge('info', 'Aucun passage') : lastRun.ok ? badge('ok', 'Dernier passage OK') : badge('bad', 'Dernier passage en échec');
   const next = all.filter((p) => p.date >= state.today).sort((a, b) => a.date.localeCompare(b.date))[0];
   const body = `
-  <h1>État</h1><p class="sub">Au ${esc(dt(state.now.toISOString(), tz))} · passage toutes les heures · annonces entre ${config.general.sendFrom} h et ${config.general.sendUntil} h les jours ouvrés</p>
+  <h1>État</h1><p class="sub">Au ${esc(dt(state.now.toISOString(), tz))} · passage toutes les heures · annonces entre ${config.general.sendFrom} h et ${config.general.sendUntil} h les jours ouvrés · données Lodgify de ${esc(dt(state.lodgifyAt, tz))}</p>
+  ${state.lodgifyStale ? `<div class="card warn">Lodgify refuse pour l'instant : affichage des dernières données connues. ${esc(lodgifyErrorText(state.lodgifyStale))}</div>` : ''}
   <div class="grid">
     <div class="kpi"><span>Dernier passage</span><b>${esc(lastRun ? dt(lastRun.at, tz) : '—')}</b><span>${health}</span></div>
     <div class="kpi"><span>Prochain ramassage</span><b>${next ? esc(formatDay(next.date)) : '—'}</b><span>${next ? pickupStatus(next, state.today) : 'aucun départ connu'}</span></div>
@@ -221,7 +223,7 @@ async function pageProperties(env, ctx) {
   const config = await loadConfig(env);
   let lodgify = [];
   let err = '';
-  try { lodgify = await fetchProperties(env); } catch (e) { err = e.message; }
+  try { lodgify = await cachedProperties(env); } catch (e) { err = lodgifyErrorText(e.message); }
   const ids = new Set([...lodgify.map((p) => p.id), ...Object.keys(config.properties)]);
   const names = new Map(lodgify.map((p) => [p.id, p.name]));
   const cards = [...ids].map((id) => {
@@ -247,7 +249,7 @@ async function pageProperties(env, ctx) {
       <div class="actions"><button class="primary">Enregistrer</button></div></form>`;
   }).join('');
   return page(ctx, 'Logements', `<h1>Logements</h1><p class="sub">Liste récupérée depuis Lodgify. Rattache chaque logement à un lieu pour le suivre.</p>
-    ${err ? `<div class="card bad">Lodgify ne répond pas : ${esc(err)}</div>` : ''}
+    ${err ? `<div class="card bad">${esc(err)}</div>` : ''}
     ${config.sites.length ? '' : '<div class="card warn">Crée d’abord un <a href="/lieux">lieu</a>.</div>'}${cards || '<div class="card mut">Aucun logement.</div>'}`);
 }
 

@@ -18,11 +18,16 @@ class MemoryKV {
 
 let bookings;
 let calls;
+let throttle = 0; // nombre de réponses 429 à renvoyer avant de répondre normalement
 const LODGIFY_TODAY = '2026-12-03';
 
 function fakeFetch(input, init = {}) {
   const url = new URL(String(input));
   calls.push({ url, init });
+  if (url.hostname === 'api.lodgify.com' && throttle > 0) {
+    throttle -= 1;
+    return Promise.resolve(new Response('Too Many Requests', { status: 429 }));
+  }
   if (url.hostname === 'api.lodgify.com' && url.pathname === '/v2/properties') {
     return Promise.resolve(new Response(JSON.stringify({ items: [{ id: 10, name: 'Gîte Test' }, { id: 11, name: 'Studio' }, { id: 12, name: 'Maison' }] })));
   }
@@ -42,7 +47,7 @@ function fakeFetch(input, init = {}) {
 function makeEnv(cfg = config()) {
   const STATE = new MemoryKV();
   STATE.data.set(CONFIG_KEY, JSON.stringify(cfg));
-  return { STATE, LODGIFY_API_KEY: 'k', BREVO_API_KEY: 'b', HC_PING_URL: 'https://hc-ping.com/uuid', DEV_NO_AUTH: 'true' };
+  return { STATE, LODGIFY_RETRY_MS: '1', LODGIFY_API_KEY: 'k', BREVO_API_KEY: 'b', HC_PING_URL: 'https://hc-ping.com/uuid', DEV_NO_AUTH: 'true' };
 }
 
 const THURSDAY_9H = new Date('2026-12-03T08:00:00Z');
@@ -54,6 +59,7 @@ const storedConfig = (e) => normalizeConfig(JSON.parse(e.STATE.data.get(CONFIG_K
 
 beforeEach(() => {
   calls = [];
+  throttle = 0;
   bookings = [
     raw(1, '2026-11-30', '2026-12-04', { adults: 4 }),
     raw(2, '2026-12-04', '2026-12-06', { adults: 2, children: 2 }),
@@ -246,6 +252,31 @@ describe('interface', () => {
     expect(html).toContain('2 doubles');
     await post(e, '/calculs', { reset: '1' });
     expect(storedConfig(e).calc).toMatchObject({ pairAdults: true, smallGroupOneDouble: true, fillOrder: 'singles', unknownGuests: 0 });
+  });
+
+  it('réessaie quand Lodgify limite le débit, et réutilise le cache', async () => {
+    const e = makeEnv();
+    throttle = 2;
+    let html = await (await get(e, '/')).text();
+    expect(html).toContain('Ramassage du');
+    const lodgifyCalls = () => calls.filter((c) => c.url.hostname === 'api.lodgify.com').length;
+    const before = lodgifyCalls();
+    html = await (await get(e, '/')).text();
+    expect(lodgifyCalls()).toBe(before); // cache de moins de 5 min
+    // cache périmé + Lodgify qui refuse : dernières données, signalées
+    const cached = JSON.parse(e.STATE.data.get('cache:lodgify'));
+    e.STATE.data.set('cache:lodgify', JSON.stringify({ ...cached, fetchedAt: new Date(Date.now() - 3600e3).toISOString() }));
+    throttle = 100;
+    html = await (await get(e, '/')).text();
+    expect(html).toContain('dernières données connues');
+    expect(html).toContain('Ramassage du');
+  });
+
+  it('explique le refus de Lodgify sans données en cache', async () => {
+    const e = makeEnv();
+    throttle = 100;
+    const html = await (await get(e, '/')).text();
+    expect(html).toContain('Lodgify limite le nombre d');
   });
 
   it('lance un passage et permet d’oublier une annonce', async () => {

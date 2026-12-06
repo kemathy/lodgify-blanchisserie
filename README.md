@@ -195,7 +195,7 @@ Access était désactivé par erreur, l'interface resterait fermée.
 
 ```sh
 echo "DEV_NO_AUTH=true" > .dev.vars   # désactive Access en local uniquement
-npm test        # 81 tests (calculs, planification, authentification, Worker et interface)
+npm test        # 83 tests (calculs, planification, authentification, Worker et interface)
 npm run dev     # http://localhost:8787 ; /__scheduled?cron=0+*+*+*+* lance un passage
 ```
 
