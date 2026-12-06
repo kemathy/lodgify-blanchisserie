@@ -48,7 +48,7 @@ h3{font-size:15px;font-weight:600;margin:0}.sub{color:var(--mut);font-size:13px;
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
 th{color:var(--mut);font-weight:500;font-size:12px}.n{text-align:right;font-variant-numeric:tabular-nums}.scroll{overflow-x:auto}
 details{margin-top:10px}summary{cursor:pointer;color:var(--info);font-size:14px}
-pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:8px 0 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:8px 0 0}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}label.inline{display:inline-flex;gap:6px;align-items:center;color:var(--txt);font-size:14px;margin:4px 12px 4px 0}
 input,select,textarea{font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
 input[type=checkbox]{width:auto}input.num{width:80px;text-align:right}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
@@ -400,7 +400,7 @@ async function pageCalendar(env, ctx, created = null) {
     const webcal = https.replace(/^https:/, 'webcal:');
     return `<div class="card ok"><h3>Abonnement « ${esc(created.record.label)} » créé</h3>
       <p>Copie cette adresse maintenant : elle ne sera plus jamais affichée (seule son empreinte est conservée).</p>
-      <pre>${esc(https)}</pre>
+      <pre style="word-break:break-all">${esc(https)}</pre>
       <div class="actions"><a href="${esc(webcal)}"><button type="button" class="primary">S’abonner sur cet appareil</button></a></div>
       <p class="mut">iPhone : Réglages → Calendrier → Comptes → Ajouter un compte → Autre → Calendrier avec abonnement. Infomaniak, Google, Outlook : « Ajouter un calendrier par URL ».</p></div>`;
   })() : '';
