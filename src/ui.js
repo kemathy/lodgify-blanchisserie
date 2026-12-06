@@ -55,7 +55,7 @@ input[type=checkbox]{width:auto}input.num{width:80px;text-align:right}.fields{di
 button{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:8px;padding:8px 14px;cursor:pointer}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff}@media (prefers-color-scheme:dark){button.primary{color:#111}}
 button.danger{color:var(--bad)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.flash{margin:0 0 14px}
-footer{max-width:960px;margin:0 auto;padding:0 16px 30px;color:var(--mut);font-size:12px}`;
+footer{max-width:960px;margin:0 auto;padding:0 16px 30px;color:var(--mut);font-size:12px}footer a{color:var(--mut)}`;
 
 const NAV = [
   ['/', 'État'],
@@ -71,13 +71,14 @@ const NAV = [
 function page(ctx, title, body) {
   const flash = ctx.url.searchParams.get('ok');
   const err = ctx.url.searchParams.get('err');
-  const nav = NAV.map(([href, label]) => `<a href="${href}" class="${ctx.url.pathname === href ? 'on' : ''}">${label}</a>`).join('');
+  const nav = NAV.map(([href, label]) => `<a href="${href}" class="${ctx.url.pathname === href ? 'on' : ''}">${label}</a>`).join('')
+    + `<a href="${esc(ctx.docsUrl)}" target="_blank" rel="noopener noreferrer">Aide ↗</a>`;
   return new Response(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>${esc(title)} – Blanchisserie</title><style>${CSS}</style></head><body>
 <header><div class="in"><b>Blanchisserie</b><nav>${nav}</nav></div></header><main>
 ${flash ? `<div class="card ok flash">${esc(flash)}</div>` : ''}${err ? `<div class="card bad flash">${esc(err)}</div>` : ''}
-${body}</main><footer>Connecté : ${esc(ctx.user)}</footer></body></html>`, {
+${body}</main><footer>Connecté : ${esc(ctx.user)} · <a href="${esc(ctx.docsUrl)}" target="_blank" rel="noopener noreferrer">Documentation</a></footer></body></html>`, {
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' },
   });
 }
@@ -498,7 +499,10 @@ async function postForget(env, ctx, form) {
 
 // --- Routage ---------------------------------------------------------------------------------
 
-export async function handleUi(request, env, _workerCtx, ctx) {
+export const DEFAULT_DOCS_URL = 'https://github.com/kemathy/lodgify-blanchisserie/blob/main/docs/utilisateur.md';
+
+export async function handleUi(request, env, _workerCtx, baseCtx) {
+  const ctx = { ...baseCtx, docsUrl: env.DOCS_URL || DEFAULT_DOCS_URL };
   const route = `${request.method} ${ctx.url.pathname}`;
   const form = request.method === 'POST' ? await request.formData().catch(() => new FormData()) : null;
   if (form) await clearCalendarCache(env).catch(() => {});

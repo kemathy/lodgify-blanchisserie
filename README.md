@@ -17,6 +17,15 @@ propre calculée à partir du stock.
 - Aucune donnée personnelle dans ce dépôt : la configuration vit dans Workers
   KV, les clés dans les secrets du Worker.
 
+## Documentation
+
+- [Guide utilisateur](docs/utilisateur.md) : utilisation au quotidien, page par page, avec captures d'écran.
+- [Guide administrateur](docs/administrateur.md) : installation, sécurité, exploitation, sauvegarde, dépannage.
+
+Le lien **Aide ↗** de l'interface ouvre le guide utilisateur.
+
+![Page État](docs/captures/etat.png)
+
 ## Fonctionnement
 
 Toutes les heures, pour chaque lieu, le Worker :

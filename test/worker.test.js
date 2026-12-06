@@ -179,6 +179,7 @@ describe('interface', () => {
     expect(html).toContain('Contenu du mail');
     expect(html).toContain('blanchisserie@exemple.fr');
     expect(html).not.toContain('<script');
+    expect(html).toContain('href="https://github.com/kemathy/lodgify-blanchisserie/blob/main/docs/utilisateur.md"');
   });
 
   it('guide la première configuration', async () => {
