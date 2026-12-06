@@ -10,6 +10,8 @@ propre calculée à partir du stock.
 - **Interface web** pour tout régler : stock, logements, lieux, articles,
   réglages, avec un journal des envois et des modifications.
 - Protégée par **Cloudflare Access** (connexion par code reçu par mail).
+- **Calendrier par abonnement** (iCal) : ramassages, dates limites de retour et
+  annonces dans n'importe quel agenda, une adresse révocable par abonné.
 - Gratuit : offres gratuites de Cloudflare Workers, Cloudflare Access (jusqu'à
   50 utilisateurs), Brevo et healthchecks.io.
 - Aucune donnée personnelle dans ce dépôt : la configuration vit dans Workers
@@ -76,6 +78,7 @@ Signature
 | **Logements** | Logements récupérés depuis Lodgify : lieu de rattachement, suivi oui/non, lits, linge par séjour. |
 | **Lieux** | Blanchisserie (mails, copie, SMS facultatif), formule d'appel, signature, jours ouvrés, jours fériés, préavis, attente maximale du linge sale, réserve. |
 | **Articles** | Catalogue des articles et règle de calcul. |
+| **Calendrier** | Adresses d'abonnement iCal : création (tous les lieux ou un seul), date de dernière lecture, révocation. L'adresse n'est affichée qu'une fois ; seule son empreinte SHA-256 est conservée. |
 | **Réglages** | Expéditeur des mails, destinataires des alertes, plage d'envoi, réservations provisoires. |
 | **Journal** | Envois des 90 derniers jours (avec le texte) et modifications de configuration (qui, quand, quoi). |
 
@@ -138,6 +141,14 @@ npx wrangler secret put ACCESS_TEAM_DOMAIN
 npx wrangler secret put ACCESS_AUD
 ```
 
+5. **Ouvrir le chemin du calendrier** (les applications d'agenda ne savent pas
+   se connecter à Access) : Zero Trust → Access → Applications → **Add an
+   application** → *Self-hosted*. Domaine : le même que le Worker
+   (`lodgify-blanchisserie.<compte>.workers.dev`), chemin `calendrier`.
+   Règle : action **Bypass**, *Include* → *Everyone*. Cette application, plus
+   précise, prime sur celle qui protège le reste du Worker ; les adresses du
+   calendrier restent protégées par leur jeton.
+
 Le Worker vérifie la signature du jeton Access à chaque requête : même si
 Access était désactivé par erreur, l'interface resterait fermée.
 
@@ -154,6 +165,9 @@ Access était désactivé par erreur, l'interface resterait fermée.
    « Lancer un passage maintenant » : tu reçois le mail.
 6. Si tout est bon : « Oublier l'annonce » sur le ramassage de test, puis
    remplace ton adresse par celle de la blanchisserie dans **Lieux**.
+7. **Calendrier** : crée une adresse par appareil ou par personne et
+   abonne-toi (bouton « S'abonner sur cet appareil », ou « ajouter un
+   calendrier par URL » dans Infomaniak, Google, Outlook).
 
 ## Entretien
 
@@ -170,7 +184,7 @@ Access était désactivé par erreur, l'interface resterait fermée.
 
 ```sh
 echo "DEV_NO_AUTH=true" > .dev.vars   # désactive Access en local uniquement
-npm test        # 68 tests (calculs, planification, authentification, Worker et interface)
+npm test        # 74 tests (calculs, planification, authentification, Worker et interface)
 npm run dev     # http://localhost:8787 ; /__scheduled?cron=0+*+*+*+* lance un passage
 ```
 
@@ -180,5 +194,6 @@ Code :
 - `src/planning.js` : séjours, regroupement des ramassages, stock, dates de retour, messages ;
 - `src/config.js` : modèle de configuration (KV), normalisation, journal ;
 - `src/auth.js` : vérification du jeton Cloudflare Access ;
+- `src/calendar.js` : calendrier iCal, jetons d'abonnement ;
 - `src/index.js` : Lodgify, Brevo, registre des annonces, passage horaire, healthchecks ;
 - `src/ui.js` : interface web.

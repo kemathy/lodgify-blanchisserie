@@ -8,6 +8,7 @@
 //   lieux, articles, journal. La configuration vit dans Workers KV.
 
 import { verifyAccess } from './auth.js';
+import { calendarResponse, clearCalendarCache } from './calendar.js';
 import { loadConfig, siteProperties } from './config.js';
 import { addDays, formatDay, hourIn, isLaundryDay, normalizeBooking, todayIn } from './linen.js';
 import { duePickups, planSite, renderPickupCancellation, renderPickups } from './planning.js';
@@ -254,6 +255,10 @@ export async function runPipeline(env, { now = new Date(), force = false, dryRun
     }
   }
 
+  if (!dryRun && report.sites.some((x) => x.announced.length || x.corrected.length || x.cancelled.length)) {
+    await clearCalendarCache(env).catch(() => {});
+  }
+
   // Alertes : un mail seulement quand la liste change (le cron tourne toutes les heures)
   if (!dryRun && general.alertTo.length) {
     const signature = JSON.stringify([...report.warnings].sort());
@@ -316,6 +321,18 @@ export async function runScheduled(env, now = new Date()) {
 async function handleFetch(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/health') return new Response('ok');
+
+  // Calendrier par abonnement : hors Cloudflare Access (application « Bypass » sur
+  // ce chemin), protégé par un jeton propre à chaque abonné.
+  const cal = url.pathname.match(/^\/calendrier\/([A-Za-z0-9_-]+)\.ics$/);
+  if (request.method === 'GET' && cal) {
+    try {
+      return await calendarResponse(env, cal[1], loadState);
+    } catch (err) {
+      console.error(err);
+      return new Response('Calendrier momentanément indisponible', { status: 503 });
+    }
+  }
 
   const auth = await verifyAccess(request, env);
   if (!auth.email) {

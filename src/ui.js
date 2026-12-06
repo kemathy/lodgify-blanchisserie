@@ -22,6 +22,7 @@ import {
   runPipeline,
   tracked,
 } from './index.js';
+import { clearCalendarCache, createToken, listTokens, revokeToken } from './calendar.js';
 import { esc, formatDay } from './linen.js';
 import { renderPickups } from './planning.js';
 
@@ -62,6 +63,7 @@ const NAV = [
   ['/logements', 'Logements'],
   ['/lieux', 'Lieux'],
   ['/articles', 'Articles'],
+  ['/calendrier', 'Calendrier'],
   ['/reglages', 'Réglages'],
   ['/journal', 'Journal'],
 ];
@@ -383,6 +385,51 @@ async function postItems(env, ctx, form) {
   return redirect('/articles', 'Articles enregistrés');
 }
 
+// --- Calendrier -------------------------------------------------------------------------
+
+async function pageCalendar(env, ctx, created = null) {
+  const tz = env.TZ || 'Europe/Paris';
+  const [config, tokens] = await Promise.all([loadConfig(env), listTokens(env)]);
+  const scopeName = (scope) => (scope === 'all' ? 'Tous les lieux' : config.sites.find((s) => s.id === scope)?.name ?? `${scope} (lieu supprimé)`);
+  const rows = tokens.map((t) => `<tr><td>${esc(t.label)}</td><td>${esc(scopeName(t.scope))}</td>
+    <td class="mut">${esc(dt(t.createdAt, tz))}<br>${esc(t.createdBy ?? '')}</td><td class="mut">${t.lastUsedAt ? esc(dt(t.lastUsedAt, tz)) : 'jamais'}</td>
+    <td><form method="post" action="/calendrier/revoquer?id=${esc(t.id)}"><button class="danger">Révoquer</button></form></td></tr>`).join('');
+  const options = ['<option value="all">Tous les lieux</option>', ...config.sites.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`)].join('');
+  const fresh = created ? (() => {
+    const https = `${ctx.url.origin}/calendrier/${created.token}.ics`;
+    const webcal = https.replace(/^https:/, 'webcal:');
+    return `<div class="card ok"><h3>Abonnement « ${esc(created.record.label)} » créé</h3>
+      <p>Copie cette adresse maintenant : elle ne sera plus jamais affichée (seule son empreinte est conservée).</p>
+      <pre>${esc(https)}</pre>
+      <div class="actions"><a href="${esc(webcal)}"><button type="button" class="primary">S’abonner sur cet appareil</button></a></div>
+      <p class="mut">iPhone : Réglages → Calendrier → Comptes → Ajouter un compte → Autre → Calendrier avec abonnement. Infomaniak, Google, Outlook : « Ajouter un calendrier par URL ».</p></div>`;
+  })() : '';
+  return page(ctx, 'Calendrier', `<h1>Calendrier par abonnement</h1>
+    <p class="sub">Ramassages, dates limites de retour du linge propre et annonces prévues, dans n'importe quel agenda. Une adresse par abonné, révocable à tout moment. L'agenda relit l'abonnement à son rythme (environ toutes les heures sur iPhone, beaucoup moins souvent sur Google).</p>
+    ${fresh}
+    <h2>Abonnements</h2>${tokens.length ? `<div class="card scroll"><table><tr><th>Nom</th><th>Lieux</th><th>Créé</th><th>Dernière lecture</th><th></th></tr>${rows}</table></div>` : '<div class="card mut">Aucun abonnement.</div>'}
+    <form method="post" action="/calendrier/nouveau" class="card"><h3>Nouvel abonnement</h3>
+      <div class="fields"><div><label>Nom (pour s’y retrouver)</label><input name="label" placeholder="Mon iPhone, agenda partagé…" required></div>
+      <div><label>Lieux</label><select name="scope">${options}</select></div></div>
+      <div class="actions"><button class="primary">Créer l’adresse</button></div></form>`);
+}
+
+async function postNewToken(env, ctx, form) {
+  const config = await loadConfig(env);
+  const scope = String(form.get('scope') ?? 'all');
+  if (scope !== 'all' && !config.sites.some((s) => s.id === scope)) return redirect('/calendrier', 'Lieu inconnu', 'err');
+  const created = await createToken(env, { label: form.get('label'), scope, by: ctx.user });
+  await saveConfig(env, config, { by: ctx.user, what: `Abonnement calendrier créé : ${created.record.label}` });
+  return pageCalendar(env, ctx, created);
+}
+
+async function postRevokeToken(env, ctx) {
+  const found = await revokeToken(env, String(ctx.url.searchParams.get('id') ?? ''));
+  if (!found) return redirect('/calendrier', 'Abonnement inconnu', 'err');
+  await saveConfig(env, await loadConfig(env), { by: ctx.user, what: `Abonnement calendrier révoqué : ${found.label}` });
+  return redirect('/calendrier', `Abonnement « ${found.label} » révoqué`);
+}
+
 // --- Réglages généraux ------------------------------------------------------------------
 
 async function pageSettings(env, ctx) {
@@ -454,6 +501,7 @@ async function postForget(env, ctx, form) {
 export async function handleUi(request, env, _workerCtx, ctx) {
   const route = `${request.method} ${ctx.url.pathname}`;
   const form = request.method === 'POST' ? await request.formData().catch(() => new FormData()) : null;
+  if (form) await clearCalendarCache(env).catch(() => {});
   switch (route) {
     case 'GET /': return pageState(env, ctx);
     case 'GET /stock': return pageStock(env, ctx);
@@ -466,6 +514,9 @@ export async function handleUi(request, env, _workerCtx, ctx) {
     case 'POST /lieux/supprimer': return postDeleteSite(env, ctx);
     case 'GET /articles': return pageItems(env, ctx);
     case 'POST /articles': return postItems(env, ctx, form);
+    case 'GET /calendrier': return pageCalendar(env, ctx);
+    case 'POST /calendrier/nouveau': return postNewToken(env, ctx, form);
+    case 'POST /calendrier/revoquer': return postRevokeToken(env, ctx);
     case 'GET /reglages': return pageSettings(env, ctx);
     case 'POST /reglages': return postSettings(env, ctx, form);
     case 'GET /journal': return pageJournal(env, ctx);
