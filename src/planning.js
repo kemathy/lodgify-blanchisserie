@@ -13,7 +13,7 @@
 //
 // Module pur : aucun appel réseau.
 
-import { addDays, bedAllocation, esc, formatDay, isLaundryDay, laundryDaysBefore, nextLaundryDay } from './linen.js';
+import { DEFAULT_CALC, addDays, bedAllocation, esc, formatDay, isLaundryDay, laundryDaysBefore, nextLaundryDay } from './linen.js';
 
 // --- Articles ---------------------------------------------------------------------
 
@@ -22,21 +22,35 @@ const plus = (keys, a, b, n = 1) => Object.fromEntries(keys.map((k) => [k, (a[k]
 const total = (items) => Object.values(items).reduce((s, v) => s + v, 0);
 
 /** Lits utilisés et voyageurs d'une réservation, selon les lits du logement. */
-export function staySetup(booking, property) {
+export function staySetup(booking, property, calc = DEFAULT_CALC) {
+  const c = { ...DEFAULT_CALC, ...calc };
   let { adults, children } = booking;
+  const infants = booking.infants ?? 0;
+  if (c.infants === 'bed') children += infants;
   let assumed = false;
   let doubles;
   let singles;
   let sofa;
   if (adults + children === 0) {
     assumed = true;
-    adults = 2 * property.bedsDouble + property.bedsSingle;
-    children = 0;
-    [doubles, singles, sofa] = [property.bedsDouble, property.bedsSingle, 0];
+    if (c.unknownGuests > 0) {
+      adults = c.unknownGuests;
+      children = 0;
+      [doubles, singles, sofa] = bedAllocation(adults, 0, property.bedsDouble, property.bedsSingle, c);
+    } else return fullSetup(property);
   } else {
-    [doubles, singles, sofa] = bedAllocation(adults, children, property.bedsDouble, property.bedsSingle);
+    [doubles, singles, sofa] = bedAllocation(adults, children, property.bedsDouble, property.bedsSingle, c);
   }
-  return { guests: adults + children, adults, children, assumed, doubles, singles, sofa };
+  const guests = adults + children;
+  const towelGuests = guests + (c.infants === 'towels' && !assumed ? infants : 0);
+  return { guests, towelGuests, adults, children, infants: assumed ? 0 : infants, assumed, doubles, singles, sofa };
+}
+
+/** Logement plein : tous les lits faits (voyageurs inconnus par défaut, réserve). */
+export function fullSetup(property) {
+  const guests = 2 * property.bedsDouble + property.bedsSingle;
+  return { guests, towelGuests: guests, adults: guests, children: 0, infants: 0, assumed: true,
+    doubles: property.bedsDouble, singles: property.bedsSingle, sofa: 0 };
 }
 
 /** Articles nécessaires à un séjour. */
@@ -48,7 +62,8 @@ export function stayItems(setup, property, items) {
       double: setup.doubles,
       single: setup.singles,
       bed: setup.doubles + setup.singles,
-      guest: setup.guests,
+      guest: setup.towelGuests ?? setup.guests,
+      sofa: setup.sofa,
       stay: 1,
     }[item.basis] ?? 0;
     out[item.key] = n * q;
@@ -61,7 +76,7 @@ export function reserveItems(properties, items, sets) {
   const keys = items.map((i) => i.key);
   const res = zero(keys);
   for (const p of properties) {
-    const full = stayItems(staySetup({ adults: 0, children: 0 }, p), p, items);
+    const full = stayItems(fullSetup(p), p, items);
     for (const k of keys) res[k] = Math.max(res[k], full[k] * sets);
   }
   return res;
@@ -78,7 +93,7 @@ export function itemLines(items, catalog) {
  * propre sort du stock le jour du départ précédent dans le même logement (lits
  * refaits après le ménage), ou le jour de l'arrivée sinon.
  */
-export function siteStays(bookings, properties, items, { includeTentative = false } = {}) {
+export function siteStays(bookings, properties, items, { includeTentative = false, calc = DEFAULT_CALC } = {}) {
   const ok = includeTentative ? ['booked', 'tentative'] : ['booked'];
   const out = [];
   for (const p of properties) {
@@ -87,7 +102,7 @@ export function siteStays(bookings, properties, items, { includeTentative = fals
       .sort((x, y) => x.arrival.localeCompare(y.arrival));
     list.forEach((b, i) => {
       const prev = list[i - 1];
-      const setup = staySetup(b, p);
+      const setup = staySetup(b, p, calc);
       out.push({
         ...b,
         propertyName: p.name || b.propertyName || `Logement ${p.id}`,
@@ -229,11 +244,11 @@ export function pickupFingerprint(p, keys) {
  * @param items      catalogue d'articles
  * @param announced  ramassages déjà annoncés de ce lieu
  */
-export function planSite(bookings, { site, properties, items, today, announced = [], includeTentative = false }) {
+export function planSite(bookings, { site, properties, items, today, announced = [], includeTentative = false, calc = DEFAULT_CALC }) {
   const keys = items.map((i) => i.key);
   const labels = Object.fromEntries(items.map((i) => [i.key, i.label]));
   const rules = { workdays: site.workdays, publicHolidays: site.publicHolidays, noticeDays: site.noticeDays };
-  const stays = siteStays(bookings, properties, items, { includeTentative });
+  const stays = siteStays(bookings, properties, items, { includeTentative, calc });
   const pickups = groupPickups(stays, announced, today, rules, site.dirtyMaxDays);
   const reserve = reserveItems(properties, items, site.reserveSets);
   const stock = Object.fromEntries(keys.map((k) => [k, site.stock?.[k] ?? 0]));

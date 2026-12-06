@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ITEMS } from '../src/config.js';
 import { normalizeBooking } from '../src/linen.js';
-import { duePickups, itemLines, planSite, renderPickupCancellation, renderPickups, reserveItems } from '../src/planning.js';
+import { duePickups, itemLines, planSite, renderPickupCancellation, renderPickups, reserveItems, stayItems, staySetup } from '../src/planning.js';
 import { property, site } from './fixtures.js';
 import { raw } from './helpers.js';
 
@@ -32,6 +32,27 @@ describe('articles', () => {
       site: site(), properties: [p], items, today: TODAY,
     });
     expect(r.pickups[0].items).toMatchObject({ alese: 3, main: 4, parure160: 1, parure90: 2 });
+  });
+});
+
+describe('règles de calcul', () => {
+  const bb = { adults: 2, children: 0, infants: 1 };
+  it('ignore les bébés par défaut, ou leur donne des serviettes, ou un lit', () => {
+    expect(staySetup(bb, P10)).toMatchObject({ guests: 2, towelGuests: 2, doubles: 1, singles: 0 });
+    expect(staySetup(bb, P10, { infants: 'towels' })).toMatchObject({ guests: 2, towelGuests: 3, doubles: 1, singles: 0 });
+    expect(staySetup(bb, P10, { infants: 'bed' })).toMatchObject({ guests: 3, doubles: 1, singles: 1 });
+    expect(stayItems(staySetup(bb, P10, { infants: 'towels' }), P10, ITEMS).grande).toBe(3);
+  });
+  it('voyageurs inconnus : logement plein, ou un nombre fixé', () => {
+    expect(staySetup({ adults: 0, children: 0 }, P10)).toMatchObject({ assumed: true, doubles: 2, singles: 4 });
+    expect(staySetup({ adults: 0, children: 0 }, P10, { unknownGuests: 4 })).toMatchObject({ assumed: true, guests: 4, doubles: 2, singles: 0 });
+  });
+  it('compte le linge du canapé-lit', () => {
+    const items = [...ITEMS, { key: 'canape', label: 'Parure canapé', basis: 'sofa', qty: 1 }];
+    expect(stayItems(staySetup({ adults: 9, children: 0 }, P10), P10, items).canape).toBe(1);
+  });
+  it('garde la réserve à pleine capacité quel que soit le réglage des inconnus', () => {
+    expect(reserveItems([P10], ITEMS, 1).parure90).toBe(4);
   });
 });
 

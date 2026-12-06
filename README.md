@@ -54,9 +54,10 @@ Toutes les heures, pour chaque lieu, le Worker :
 
 - **Lits** : adultes par deux dans les lits doubles, enfants et adulte resté
   seul dans les lits simples, surplus vers les doubles libres puis le canapé ;
-  une ou deux personnes occupent un seul lit double ; bébés exclus.
+  une ou deux personnes occupent un seul lit double ; bébés exclus. Ces règles
+  se modifient dans la page Calculs.
 - **Articles** : chacun se calcule par lit double, par lit simple, par lit,
-  par voyageur ou par séjour, avec une quantité par défaut modifiable logement
+  par voyageur, par séjour ou par canapé-lit utilisé, avec une quantité par défaut modifiable logement
   par logement. On peut ajouter ses propres articles (alèses, serviettes de
   plage…).
 - **Stock** : un stock par lieu. Le linge propre sort du stock le jour du
@@ -87,6 +88,7 @@ Signature
 | **Logements** | Logements récupérés depuis Lodgify : lieu de rattachement, suivi oui/non, lits, linge par séjour. |
 | **Lieux** | Blanchisserie (mails, copie, SMS facultatif), formule d'appel, signature, jours ouvrés, jours fériés, préavis, attente maximale du linge sale, réserve. |
 | **Articles** | Catalogue des articles et règle de calcul. |
+| **Calculs** | Règles de répartition des voyageurs dans les lits (bébés, voyageurs inconnus…), avec simulation par logement. |
 | **Calendrier** | Adresses d'abonnement iCal : création (tous les lieux ou un seul), date de dernière lecture, révocation. L'adresse n'est affichée qu'une fois ; seule son empreinte SHA-256 est conservée. |
 | **Réglages** | Expéditeur des mails, destinataires des alertes, plage d'envoi, réservations provisoires. |
 | **Journal** | Envois des 90 derniers jours (avec le texte) et modifications de configuration (qui, quand, quoi). |
@@ -193,7 +195,7 @@ Access était désactivé par erreur, l'interface resterait fermée.
 
 ```sh
 echo "DEV_NO_AUTH=true" > .dev.vars   # désactive Access en local uniquement
-npm test        # 74 tests (calculs, planification, authentification, Worker et interface)
+npm test        # 81 tests (calculs, planification, authentification, Worker et interface)
 npm run dev     # http://localhost:8787 ; /__scheduled?cron=0+*+*+*+* lance un passage
 ```
 

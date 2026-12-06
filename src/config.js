@@ -4,9 +4,12 @@
 //
 // Modèle :
 //   general    réglages communs (alertes, expéditeur, plage d'envoi)
+//   calc       règles de répartition des voyageurs dans les lits
 //   items      articles de linge suivis, avec leur règle de calcul
 //   sites      lieux : une adresse = un stock, une blanchisserie, des ramassages communs
 //   properties logements Lodgify : rattachement à un lieu, lits, quantités par séjour
+
+import { DEFAULT_CALC } from './linen.js';
 
 export const CONFIG_KEY = 'config';
 export const CONFIG_LOG_PREFIX = 'configlog:';
@@ -19,7 +22,11 @@ export const BASES = {
   bed: 'par lit',
   guest: 'par voyageur',
   stay: 'par séjour',
+  sofa: 'par canapé-lit utilisé',
 };
+
+export const FILL_ORDERS = { singles: 'lits simples, puis lits doubles libres', doubles: 'lits doubles libres, puis lits simples' };
+export const INFANT_MODES = { ignore: 'ne comptent pas (lit parapluie, pas de linge)', towels: 'serviettes seulement', bed: 'comptés comme des enfants (lit et serviettes)' };
 
 export const DEFAULT_ITEMS = [
   { key: 'parure160', label: 'Parure lit double', basis: 'double', qty: 1 },
@@ -65,6 +72,7 @@ export function defaultConfig() {
       sendUntil: 19,
       includeTentative: false,
     },
+    calc: { ...DEFAULT_CALC },
     items: DEFAULT_ITEMS.map((i) => ({ ...i })),
     sites: [],
     properties: {},
@@ -96,6 +104,15 @@ export function normalizeConfig(raw) {
     sendFrom: int(g.sendFrom, 9, 0, 23),
     sendUntil: int(g.sendUntil, 19, 1, 24),
     includeTentative: Boolean(g.includeTentative),
+  };
+
+  const k = { ...DEFAULT_CALC, ...(c.calc ?? {}) };
+  const calc = {
+    pairAdults: k.pairAdults !== false,
+    smallGroupOneDouble: k.smallGroupOneDouble !== false,
+    fillOrder: FILL_ORDERS[k.fillOrder] ? k.fillOrder : DEFAULT_CALC.fillOrder,
+    infants: INFANT_MODES[k.infants] ? k.infants : DEFAULT_CALC.infants,
+    unknownGuests: int(k.unknownGuests, 0, 0, 40),
   };
 
   const seen = new Set();
@@ -154,7 +171,7 @@ export function normalizeConfig(raw) {
       qty,
     };
   }
-  return { version: 1, general, items, sites, properties };
+  return { version: 1, general, calc, items, sites, properties };
 }
 
 // --- Lecture / écriture ------------------------------------------------------------------

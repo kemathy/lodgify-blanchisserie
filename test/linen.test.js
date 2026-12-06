@@ -89,6 +89,13 @@ describe('lits', () => {
     expect(bedAllocation(a, c, 2, 4)).toEqual(expected);
   });
 
+  it('suit les règles paramétrées', () => {
+    expect(bedAllocation(4, 0, 2, 4, { pairAdults: false })).toEqual([0, 4, 0]);
+    expect(bedAllocation(1, 1, 2, 4, { smallGroupOneDouble: false })).toEqual([0, 2, 0]);
+    expect(bedAllocation(2, 2, 2, 4, { fillOrder: 'doubles' })).toEqual([2, 0, 0]);
+    expect(bedAllocation(2, 2, 2, 4)).toEqual([1, 2, 0]);
+  });
+
   it('exclut les bébés', () => {
     const k = computeKits(normalizeBooking(raw(1, '2026-12-01', '2026-12-05', { adults: 2, children: 1, infants: 1 })), RULES);
     expect([k.guests, k.double, k.single, k.towelsLarge, k.bathMats]).toEqual([3, 1, 1, 3, 1]);

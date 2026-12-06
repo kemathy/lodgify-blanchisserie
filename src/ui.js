@@ -3,6 +3,8 @@
 
 import {
   BASES,
+  FILL_ORDERS,
+  INFANT_MODES,
   WEEKDAYS,
   defaultProperty,
   defaultSite,
@@ -24,7 +26,7 @@ import {
 } from './index.js';
 import { clearCalendarCache, createToken, listTokens, revokeToken } from './calendar.js';
 import { esc, formatDay } from './linen.js';
-import { renderPickups } from './planning.js';
+import { itemLines, renderPickups, stayItems, staySetup } from './planning.js';
 
 // --- Gabarit ---------------------------------------------------------------------
 
@@ -51,7 +53,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--info);font-size:14px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:8px 0 0}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}label.inline{display:inline-flex;gap:6px;align-items:center;color:var(--txt);font-size:14px;margin:4px 12px 4px 0}
 input,select,textarea{font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
-input[type=checkbox]{width:auto}input.num{width:80px;text-align:right}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
+input[type=checkbox],input[type=radio]{width:auto}input.num{width:80px;text-align:right}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
 button{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:8px;padding:8px 14px;cursor:pointer}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff}@media (prefers-color-scheme:dark){button.primary{color:#111}}
 button.danger{color:var(--bad)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.flash{margin:0 0 14px}
@@ -63,6 +65,7 @@ const NAV = [
   ['/logements', 'Logements'],
   ['/lieux', 'Lieux'],
   ['/articles', 'Articles'],
+  ['/calculs', 'Calculs'],
   ['/calendrier', 'Calendrier'],
   ['/reglages', 'Réglages'],
   ['/journal', 'Journal'],
@@ -386,6 +389,90 @@ async function postItems(env, ctx, form) {
   return redirect('/articles', 'Articles enregistrés');
 }
 
+// --- Calculs ------------------------------------------------------------------------------
+
+const EXAMPLES = [
+  [1, 0, 0], [2, 0, 0], [2, 1, 0], [2, 2, 0], [2, 0, 1], [3, 0, 0], [4, 0, 0], [4, 2, 0], [6, 0, 0],
+];
+
+function beds(setup) {
+  const parts = [];
+  if (setup.doubles) parts.push(`${setup.doubles} double${setup.doubles > 1 ? 's' : ''}`);
+  if (setup.singles) parts.push(`${setup.singles} simple${setup.singles > 1 ? 's' : ''}`);
+  if (setup.sofa) parts.push('canapé');
+  return parts.join(' + ') || '—';
+}
+
+function who([a, c, i]) {
+  const parts = [`${a} adulte${a > 1 ? 's' : ''}`];
+  if (c) parts.push(`${c} enfant${c > 1 ? 's' : ''}`);
+  if (i) parts.push(`${i} bébé${i > 1 ? 's' : ''}`);
+  return parts.join(' + ');
+}
+
+async function pageCalc(env, ctx) {
+  const config = await loadConfig(env);
+  const c = config.calc;
+  const q = ctx.url.searchParams;
+  const props = Object.entries(config.properties).map(([id, p]) => ({ id, ...p, name: p.name || `Logement ${id}` }));
+  const custom = { id: '_', name: 'Logement personnalisé', bedsDouble: int(q.get('d'), 2), bedsSingle: int(q.get('s'), 4), qty: {} };
+  const chosen = props.find((p) => p.id === q.get('logement')) ?? (q.get('logement') === '_' ? custom : props.find((p) => p.enabled) ?? props[0] ?? custom);
+  const capacity = 2 * chosen.bedsDouble + chosen.bedsSingle;
+  const rows = EXAMPLES.filter(([a, ch]) => a + ch <= capacity + 2);
+  if (!rows.some(([a, ch]) => a + ch === capacity)) rows.push([capacity, 0, 0]);
+  const tested = q.get('a') ? [int(q.get('a'), 2, 0, 40), int(q.get('e'), 0, 0, 40), int(q.get('b'), 0, 0, 10)] : null;
+  const line = (comp, label = who(comp), mark = false) => {
+    const setup = staySetup({ adults: comp[0], children: comp[1], infants: comp[2] }, chosen, c);
+    const linen = itemLines(stayItems(setup, chosen, config.items), config.items);
+    return `<tr${mark ? ' class="info"' : ''}><td>${esc(label)}${setup.assumed ? '<br><span class="mut">nombre inconnu</span>' : ''}</td><td>${esc(beds(setup))}</td>
+      <td class="mut">${esc(linen.join(' ; ') || '—')}</td></tr>`;
+  };
+  const table = [tested ? line(tested, `${who(tested)} (test)`, true) : '', ...rows.map((r) => line(r)), line([0, 0, 0], 'Voyageurs inconnus')].join('');
+  const opts = [...props.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen.id ? 'selected' : ''}>${esc(p.name)} (${p.bedsDouble} doubles, ${p.bedsSingle} simples)</option>`),
+    `<option value="_" ${chosen.id === '_' ? 'selected' : ''}>Autre configuration de lits…</option>`].join('');
+  const radio = (name, map, value) => Object.entries(map).map(([k, label]) =>
+    `<label class="inline"><input type="radio" name="${name}" value="${k}" ${value === k ? 'checked' : ''}> ${esc(label)}</label>`).join('<br>');
+  return page(ctx, 'Calculs', `<h1>Calculs du linge</h1>
+    <p class="sub">Comment les voyageurs d’une réservation sont répartis dans les lits. Le linge de chaque séjour en découle, avec les règles de la page <a href="/articles">Articles</a> et les quantités propres à chaque logement.</p>
+    <form method="post" action="/calculs" class="card"><h3>Règles de répartition</h3>
+      <label class="inline" style="margin-top:12px"><input type="checkbox" name="pairAdults" ${c.pairAdults ? 'checked' : ''}> Les adultes dorment par deux dans les lits doubles</label><br>
+      <label class="inline"><input type="checkbox" name="smallGroupOneDouble" ${c.smallGroupOneDouble ? 'checked' : ''}> Une ou deux personnes n’occupent qu’un lit double (même un adulte et un enfant)</label>
+      <label>Personnes restantes (enfants, adulte seul, surplus) : d’abord les…</label>${radio('fillOrder', FILL_ORDERS, c.fillOrder)}
+      <p class="mut" style="margin:6px 0 0">S’il manque encore des lits : canapé-lit (article « par canapé-lit utilisé » dans Articles pour en compter le linge).</p>
+      <label>Bébés</label>${radio('infants', INFANT_MODES, c.infants)}
+      <label>Nombre de voyageurs inconnu (blocage, canal qui ne le transmet pas)</label>
+      <div class="row">${num('unknownGuests', c.unknownGuests, 'max="40"')}<span class="mut">adulte(s) — 0 = logement plein, tous les lits faits (prudent)</span></div>
+      <div class="actions"><button class="primary">Enregistrer</button><button name="reset" value="1">Revenir aux valeurs par défaut</button></div></form>
+    <h2>Simulation</h2>
+    <form method="get" action="/calculs" class="card"><div class="fields">
+      <div><label>Logement</label><select name="logement">${opts}</select></div>
+      ${chosen.id === '_' ? `<div><label>Lits doubles</label>${num('d', chosen.bedsDouble, 'max="20"')}</div><div><label>Lits simples</label>${num('s', chosen.bedsSingle, 'max="30"')}</div>` : ''}
+      <div><label>Tester : adultes</label>${num('a', tested?.[0] ?? '', 'max="40"')}</div>
+      <div><label>enfants</label>${num('e', tested?.[1] ?? '', 'max="40"')}</div>
+      <div><label>bébés</label>${num('b', tested?.[2] ?? '', 'max="10"')}</div>
+    </div><div class="actions"><button>Calculer</button></div></form>
+    <div class="card scroll"><p class="mut" style="margin:0 0 6px">${esc(chosen.name)} : ${chosen.bedsDouble} lits doubles, ${chosen.bedsSingle} lits simples, capacité ${capacity} personnes. Règles enregistrées.</p>
+      <table><tr><th>Voyageurs</th><th>Lits utilisés</th><th>Linge du séjour</th></tr>${table}</table></div>`);
+}
+
+async function postCalc(env, ctx, form) {
+  const config = await loadConfig(env);
+  config.calc = form.get('reset') ? {} : {
+    pairAdults: form.get('pairAdults') === 'on',
+    smallGroupOneDouble: form.get('smallGroupOneDouble') === 'on',
+    fillOrder: form.get('fillOrder'),
+    infants: form.get('infants'),
+    unknownGuests: form.get('unknownGuests'),
+  };
+  await saveConfig(env, config, { by: ctx.user, what: 'Règles de calcul', details: config.calc });
+  return redirect('/calculs', form.get('reset') ? 'Règles par défaut rétablies' : 'Règles enregistrées');
+}
+
+const int = (v, d, min = 0, max = 99) => {
+  const n = Number.parseInt(v, 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
+};
+
 // --- Calendrier -------------------------------------------------------------------------
 
 async function pageCalendar(env, ctx, created = null) {
@@ -518,6 +605,8 @@ export async function handleUi(request, env, _workerCtx, baseCtx) {
     case 'POST /lieux/supprimer': return postDeleteSite(env, ctx);
     case 'GET /articles': return pageItems(env, ctx);
     case 'POST /articles': return postItems(env, ctx, form);
+    case 'GET /calculs': return pageCalc(env, ctx);
+    case 'POST /calculs': return postCalc(env, ctx, form);
     case 'GET /calendrier': return pageCalendar(env, ctx);
     case 'POST /calendrier/nouveau': return postNewToken(env, ctx, form);
     case 'POST /calendrier/revoquer': return postRevokeToken(env, ctx);

@@ -9,6 +9,11 @@ describe('configuration', () => {
     expect(c.sites).toEqual([]);
   });
 
+  it('borne les règles de calcul', () => {
+    expect(normalizeConfig({ calc: { fillOrder: 'x', infants: 'y', unknownGuests: '99', pairAdults: false } }).calc)
+      .toEqual({ pairAdults: false, smallGroupOneDouble: true, fillOrder: 'singles', infants: 'ignore', unknownGuests: 40 });
+  });
+
   it('nettoie les saisies', () => {
     expect(emails('a@b.fr; pas-un-mail, c@d.com')).toEqual(['a@b.fr', 'c@d.com']);
     expect(slug('Le Gîte des Pins !')).toBe('le-gite-des-pins');

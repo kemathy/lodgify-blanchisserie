@@ -236,6 +236,18 @@ describe('interface', () => {
     expect(storedConfig(e).general).toMatchObject({ mailFrom: 'contact@exemple.fr', sendFrom: 8, sendUntil: 20, alertTo: ['a@b.fr'] });
   });
 
+  it('règle les calculs et simule la répartition', async () => {
+    const e = makeEnv();
+    let html = await (await get(e, '/calculs?logement=10&a=2&e=2&b=0')).text();
+    expect(html).toContain('1 double + 2 simples');
+    await post(e, '/calculs', { fillOrder: 'doubles', infants: 'towels', unknownGuests: '4', pairAdults: 'on' });
+    expect(storedConfig(e).calc).toEqual({ pairAdults: true, smallGroupOneDouble: false, fillOrder: 'doubles', infants: 'towels', unknownGuests: 4 });
+    html = await (await get(e, '/calculs?logement=10&a=2&e=2')).text();
+    expect(html).toContain('2 doubles');
+    await post(e, '/calculs', { reset: '1' });
+    expect(storedConfig(e).calc).toMatchObject({ pairAdults: true, smallGroupOneDouble: true, fillOrder: 'singles', unknownGuests: 0 });
+  });
+
   it('lance un passage et permet d’oublier une annonce', async () => {
     const e = makeEnv();
     const res = await post(e, '/actions/run', {});

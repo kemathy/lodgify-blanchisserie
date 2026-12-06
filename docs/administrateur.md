@@ -52,7 +52,7 @@ Code source :
 
 | Fichier | Rôle |
 |---|---|
-| `src/linen.js` | Dates, jours fériés français (Pâques calculé), voyageurs, répartition dans les lits |
+| `src/linen.js` | Dates, jours fériés français (Pâques calculé), voyageurs, répartition dans les lits (règles `DEFAULT_CALC`) |
 | `src/planning.js` | Séjours, regroupement des ramassages, stock, dates de retour, textes des mails |
 | `src/config.js` | Modèle de configuration, normalisation des saisies, journal des modifications |
 | `src/auth.js` | Vérification du jeton Cloudflare Access |
@@ -206,7 +206,7 @@ Tout est dans l'espace KV lié sous le nom `STATE`.
 
 | Clé | Contenu | Durée de vie |
 |---|---|---|
-| `config` | Configuration complète (réglages, articles, lieux et stocks, logements) | permanente |
+| `config` | Configuration complète (réglages, règles de calcul, articles, lieux et stocks, logements) | permanente |
 | `configlog:<date>:<id>` | Modification de configuration : qui, quand, quoi | 1 an |
 | `pickup:<lieu>:<date>` | Ramassage annoncé : départs, linge, date limite, empreinte | jusqu'à 30 jours après le ramassage |
 | `log:<date>:<id>` | Mail envoyé : type, destinataires, objet, texte | 90 jours |
@@ -332,7 +332,7 @@ Les calculs suivent au plus 500 réservations par filtre (10 pages de 50).
 ```sh
 npm install
 echo "DEV_NO_AUTH=true" > .dev.vars    # Access désactivé en local uniquement
-npm test                               # 74 tests (vitest)
+npm test                               # tests (vitest)
 npm run dev                            # http://localhost:8787
 # passage horaire en local : http://localhost:8787/__scheduled?cron=0+*+*+*+*
 ```

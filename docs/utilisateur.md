@@ -19,12 +19,13 @@ Pour l'installation et l'exploitation technique, voir le
 6. [Page Logements](#6-page-logements)
 7. [Page Lieux](#7-page-lieux)
 8. [Page Articles](#8-page-articles)
-9. [Page Calendrier](#9-page-calendrier)
-10. [Page Réglages](#10-page-réglages)
-11. [Page Journal](#11-page-journal)
-12. [Les mails envoyés à la blanchisserie](#12-les-mails-envoyés-à-la-blanchisserie)
-13. [Que faire si…](#13-que-faire-si)
-14. [Comment le linge est calculé](#14-comment-le-linge-est-calculé)
+9. [Page Calculs](#9-page-calculs)
+10. [Page Calendrier](#10-page-calendrier)
+11. [Page Réglages](#11-page-réglages)
+12. [Page Journal](#12-page-journal)
+13. [Les mails envoyés à la blanchisserie](#13-les-mails-envoyés-à-la-blanchisserie)
+14. [Que faire si…](#14-que-faire-si)
+15. [Comment le linge est calculé](#15-comment-le-linge-est-calculé)
 
 ---
 
@@ -103,7 +104,7 @@ ramassage, nombre de ramassages prévus, nombre d'alertes.
 horaire ferait, y compris en dehors de la plage d'envoi. Utile après une
 modification, ou pour tester.
 
-**Alertes** : la liste des points à vérifier (voir [Que faire si…](#13-que-faire-si)).
+**Alertes** : la liste des points à vérifier (voir [Que faire si…](#14-que-faire-si)).
 
 **Un bloc par lieu**, avec ses ramassages. Pour chacun :
 
@@ -208,13 +209,50 @@ Chaque article a une **règle de calcul** et une **quantité par défaut** :
 | par lit | 1 alèse par lit occupé, double ou simple |
 | par voyageur | 1 grande et 1 petite serviette par voyageur |
 | par séjour | 2 serviettes à mains, 1 tapis de bain, 3 torchons par séjour |
+| par canapé-lit utilisé | 1 parure de canapé-lit quand les lits ne suffisent pas |
+
+Le nombre de lits occupés et de voyageurs dépend des règles de la page
+[Calculs](#9-page-calculs).
 
 Pour **ajouter** un article (serviettes de plage, alèses…), remplis la
 dernière ligne. Pour **retirer** un article, coche « retirer » : il disparaît
 aussi du stock et des quantités par logement. Pense ensuite à saisir son stock
 dans la page Stock.
 
-## 9. Page Calendrier
+## 9. Page Calculs
+
+Règle comment les voyageurs d'une réservation sont répartis dans les lits, et
+montre le résultat avant de l'appliquer aux vraies réservations.
+
+![Page Calculs](captures/calculs.png)
+
+**Règles de répartition**
+
+| Règle | Par défaut | Effet |
+|---|---|---|
+| Les adultes dorment par deux dans les lits doubles | oui | Décoché : les adultes sont traités comme les enfants (lits simples d'abord). |
+| Une ou deux personnes n'occupent qu'un lit double | oui | Décoché : un adulte et un enfant prennent un double et un simple, par exemple. |
+| Personnes restantes : d'abord les… | lits simples, puis lits doubles libres | « lits doubles libres, puis lits simples » : 2 adultes + 2 enfants occupent 2 doubles au lieu de 1 double + 2 simples. |
+| Bébés | ne comptent pas | « serviettes seulement » : une grande et une petite serviette en plus par bébé. « comptés comme des enfants » : un lit et des serviettes. |
+| Nombre de voyageurs inconnu | 0 = logement plein | Un nombre N : on prévoit le linge de N adultes. Le logement plein est plus prudent. |
+
+S'il ne reste plus de lit, l'application compte un **canapé-lit**. Pour en
+prévoir le linge, crée un article « par canapé-lit utilisé » dans la page
+Articles.
+
+**Revenir aux valeurs par défaut** rétablit les règles d'origine.
+
+**Simulation** : choisis un logement (ou « Autre configuration de lits… »),
+éventuellement une composition à tester, puis **Calculer**. Le tableau montre,
+avec les règles enregistrées, les lits utilisés et le linge du séjour pour
+les compositions courantes, la capacité maximale et le cas « voyageurs
+inconnus ».
+
+Les règles s'appliquent à tous les logements et à tous les ramassages non
+encore ramassés : si une annonce déjà envoyée change, un correctif part au
+passage suivant. La réserve de sécurité reste calculée sur le logement plein.
+
+## 10. Page Calendrier
 
 Pour voir ramassages et retours dans ton agenda habituel (iPhone, Infomaniak,
 Google, Outlook…).
@@ -250,7 +288,7 @@ abonnement est encore utilisé.
 L'adresse donne accès au calendrier sans connexion : ne la partage pas
 publiquement.
 
-## 10. Page Réglages
+## 11. Page Réglages
 
 ![Page Réglages](captures/reglages.png)
 
@@ -262,7 +300,7 @@ publiquement.
 | **Annonces à partir de / jusqu'à** | Plage horaire d'envoi des nouvelles annonces. Les correctifs et annulations partent à toute heure. |
 | **Réservations provisoires** | Compter aussi les réservations au statut « tentative » dans Lodgify. |
 
-## 11. Page Journal
+## 12. Page Journal
 
 ![Page Journal](captures/journal.png)
 
@@ -271,7 +309,7 @@ publiquement.
 - **Modifications** : qui a changé quoi et quand (stock avec son motif,
   lieux, logements, articles, réglages, abonnements au calendrier).
 
-## 12. Les mails envoyés à la blanchisserie
+## 13. Les mails envoyés à la blanchisserie
 
 **Annonce**
 
@@ -297,7 +335,7 @@ plusieurs.
 **Annulation** : « ANNULATION – … : Le ramassage du lundi 7 décembre est
 annulé (réservation annulée). »
 
-## 13. Que faire si…
+## 14. Que faire si…
 
 **healthchecks.io t'alerte (l'application ne tourne plus)**
 Ouvre la page État : la carte « Dernier passage » affiche l'erreur. En
@@ -313,7 +351,7 @@ retour plus rapide à la blanchisserie.
 **« Nombre de voyageurs inconnu »**
 La réservation ne précise pas le nombre de voyageurs (blocage propriétaire,
 canal qui ne le transmet pas). L'application prévoit la capacité maximale du
-logement. Corrige la réservation dans Lodgify si possible : un correctif
+logement (ou le nombre réglé dans la page Calculs). Corrige la réservation dans Lodgify si possible : un correctif
 partira tout seul.
 
 **« Linge propre nécessaire dès le … : retour le jour même ou hors jour ouvré »**
@@ -344,15 +382,16 @@ renvoyés à la nouvelle : utilise « Oublier l'annonce » si nécessaire.
 Crée-le dans Lodgify, puis dans la page Logements : rattache-le à un lieu,
 coche « Suivre », indique ses lits. Ajoute son linge au stock du lieu.
 
-## 14. Comment le linge est calculé
+## 15. Comment le linge est calculé
 
-**Répartition dans les lits** : les adultes vont par deux dans les lits
+**Répartition dans les lits**, avec les règles par défaut (modifiables dans
+la page [Calculs](#9-page-calculs)) : les adultes vont par deux dans les lits
 doubles ; les enfants et l'adulte resté seul vont dans les lits simples ; le
 surplus déborde vers les lits doubles encore libres, puis vers le canapé. Une
 ou deux personnes n'occupent qu'un lit double. Les bébés ne comptent pas (lit
 parapluie).
 
-| Voyageurs (logement 2 doubles + 4 simples) | Lits utilisés |
+| Voyageurs (logement 2 doubles + 4 simples, règles par défaut) | Lits utilisés |
 |---|---|
 | 2 adultes | 1 double |
 | 2 adultes + 2 enfants | 1 double + 2 simples |

@@ -209,22 +209,35 @@ export function normalizeBooking(raw) {
 
 // --- Kits ---------------------------------------------------------------------------
 
+/** Règles de répartition par défaut (modifiables dans la page Calculs). */
+export const DEFAULT_CALC = {
+  pairAdults: true, // adultes par deux dans les lits doubles
+  smallGroupOneDouble: true, // 1 ou 2 personnes : un seul lit double
+  fillOrder: 'singles', // après les couples : 'singles' (simples puis doubles libres) ou 'doubles'
+  infants: 'ignore', // bébés : 'ignore', 'towels' (serviettes seulement) ou 'bed' (comptés comme enfants)
+  unknownGuests: 0, // voyageurs inconnus : 0 = capacité du logement, sinon N adultes
+};
+
 /**
  * Répartition dans les lits : [doubles, simples, canapé].
- * Adultes par deux dans les doubles ; enfants et adulte seul dans les simples ;
+ * Par défaut : adultes par deux dans les doubles ; enfants et adulte seul dans les simples ;
  * surplus vers les doubles libres puis le canapé. 1 ou 2 personnes : un double.
  */
-export function bedAllocation(adults, children, bedsDouble, bedsSingle) {
+export function bedAllocation(adults, children, bedsDouble, bedsSingle, calc = DEFAULT_CALC) {
+  const c = { ...DEFAULT_CALC, ...calc };
   const people = adults + children;
   if (people === 0) return [0, 0, 0];
-  if (people <= 2 && bedsDouble) return [1, 0, 0];
-  let doubles = Math.min(bedsDouble, Math.floor(adults / 2));
+  if (people <= 2 && bedsDouble && c.smallGroupOneDouble) return [1, 0, 0];
+  let doubles = c.pairAdults ? Math.min(bedsDouble, Math.floor(adults / 2)) : 0;
   let rest = people - 2 * doubles;
-  const singles = Math.min(bedsSingle, rest);
-  rest -= singles;
-  const extra = Math.min(bedsDouble - doubles, Math.ceil(rest / 2));
-  doubles += extra;
-  rest = Math.max(0, rest - 2 * extra);
+  let singles = 0;
+  const toSingles = () => { singles = Math.min(bedsSingle, rest); rest -= singles; };
+  const toDoubles = () => {
+    const extra = Math.min(bedsDouble - doubles, Math.ceil(rest / 2));
+    doubles += extra;
+    rest = Math.max(0, rest - 2 * extra);
+  };
+  if (c.fillOrder === 'doubles') { toDoubles(); toSingles(); } else { toSingles(); toDoubles(); }
   return [doubles, singles, rest > 0 ? 1 : 0];
 }
 

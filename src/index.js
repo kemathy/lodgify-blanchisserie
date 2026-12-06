@@ -189,6 +189,7 @@ export async function loadState(env, now = new Date()) {
       today,
       announced,
       includeTentative: config.general.includeTentative,
+      calc: config.calc,
     });
     return { ...plan, properties, multi: properties.length > 1 };
   });
